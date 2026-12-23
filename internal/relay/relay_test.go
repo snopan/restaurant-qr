@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -45,7 +44,7 @@ func newEnv(t *testing.T, tweak func(*Limits)) *env {
 	}
 	r := New(Options{
 		Secret: secret, Signer: signer, Limits: limits,
-		Web: fstest.MapFS{"index.html": {Data: []byte("page")}},
+		AllowOrigins: []string{pageOrigin},
 	})
 	e := &env{t: t, relay: r, signer: signer, pos: httptest.NewServer(r.POSHandler()), public: httptest.NewServer(r.PublicHandler())}
 	t.Cleanup(func() { e.pos.Close(); e.public.Close() })
@@ -345,30 +344,45 @@ func TestSweep(t *testing.T) {
 	}
 }
 
-func TestPage(t *testing.T) {
+const pageOrigin = "https://page.example"
+
+func TestCORS(t *testing.T) {
 	e := newEnv(t, nil)
-	res, err := http.Get(e.public.URL + Base + "/")
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode != 200 || res.Header.Get("Referrer-Policy") != "no-referrer" {
-		t.Errorf("page: %d %v", res.StatusCode, res.Header)
-	}
-	// Codes printed for the root, and /order without the slash, land on the page.
-	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for path, want := range map[string]string{"/?t=x": Base + "/?t=x", Base + "?t=x": Base + "/?t=x"} {
-		res, err := noFollow.Get(e.public.URL + path)
+	do := func(method, path, origin string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(method, e.public.URL+path, nil)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		res.Body.Close()
-		if res.StatusCode != http.StatusFound || res.Header.Get("Location") != want {
-			t.Errorf("%s: %d %q, want %q", path, res.StatusCode, res.Header.Get("Location"), want)
-		}
+		return res
 	}
-	// The POS's socket is not on the public listener.
-	if res, _ := http.Get(e.public.URL + protocol.Path); res.StatusCode != 404 {
-		t.Errorf("public %s: %d", protocol.Path, res.StatusCode)
+	// The browser's preflight for POST /api/orders.
+	res := do(http.MethodOptions, Base+"/api/orders", pageOrigin)
+	if res.StatusCode != http.StatusNoContent || res.Header.Get("Access-Control-Allow-Origin") != pageOrigin ||
+		res.Header.Get("Access-Control-Allow-Headers") != "Content-Type" {
+		t.Errorf("preflight: %d %v", res.StatusCode, res.Header)
+	}
+	// Answers, errors included, carry the header for the page's origin only.
+	tablePath := Base + "/api/table?t=" + e.signer.Token("A1")
+	if res := do(http.MethodGet, tablePath, pageOrigin); res.Header.Get("Access-Control-Allow-Origin") != pageOrigin ||
+		res.Header.Get("Referrer-Policy") != "no-referrer" {
+		t.Errorf("table from the page: %d %v", res.StatusCode, res.Header)
+	}
+	if res := do(http.MethodGet, Base+"/api/table?t=bad", pageOrigin); res.StatusCode != 404 || res.Header.Get("Access-Control-Allow-Origin") != pageOrigin {
+		t.Errorf("error from the page: %d %v", res.StatusCode, res.Header)
+	}
+	if res := do(http.MethodGet, tablePath, "https://evil.example"); res.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("table from another origin: %v", res.Header)
+	}
+	// The relay serves no page, and the POS's socket is not on the public listener.
+	for _, path := range []string{"/", Base + "/", protocol.Path} {
+		if res := do(http.MethodGet, path, ""); res.StatusCode != 404 {
+			t.Errorf("public %s: %d", path, res.StatusCode)
+		}
 	}
 }

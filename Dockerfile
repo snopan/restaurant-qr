@@ -13,7 +13,7 @@ COPY --from=build /relay /usr/local/bin/relay
 COPY deploy/relay.docker.json /etc/relay/relay.json
 USER relay
 # 7443: the POS's WebSocket (publish on the host's tailnet IP only).
-# 8090: the customer page (behind Coolify's proxy).
+# 8090: the customers' API (behind Coolify's proxy).
 EXPOSE 7443 8090
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
   CMD wget -qO- http://127.0.0.1:7443/healthz || exit 1

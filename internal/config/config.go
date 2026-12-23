@@ -17,11 +17,8 @@ type Config struct {
 	POS    POS    `json:"pos"`
 	Public Public `json:"public"`
 	// TableKeyFile holds the hex key table QR codes are signed with.
-	TableKeyFile string `json:"tableKeyFile"`
-	// Web is a folder to serve the customer page from instead of the one
-	// built into the relay, e.g. "web" while working on it.
-	Web    string       `json:"web"`
-	Limits relay.Limits `json:"limits"`
+	TableKeyFile string       `json:"tableKeyFile"`
+	Limits       relay.Limits `json:"limits"`
 }
 
 // POS is the listener the POS connects to. Listen must be the box's
@@ -37,6 +34,10 @@ type Public struct {
 	// ClientIPHeader names the header the proxy puts the customer's address
 	// in, e.g. "X-Forwarded-For".
 	ClientIPHeader string `json:"clientIPHeader"`
+	// AllowOrigins are the origins the customer page is served from, e.g.
+	// "https://firsttaste.com.au". Browsers refuse the API's answers to any
+	// other page.
+	AllowOrigins []string `json:"allowOrigins"`
 }
 
 // Environment variables that, when set, hold the secrets in place of
@@ -59,7 +60,7 @@ func Load(path string) (Config, error) {
 		return cfg, fmt.Errorf("%s: %w", path, err)
 	}
 	dir := filepath.Dir(path)
-	for _, p := range []*string{&cfg.POS.SecretFile, &cfg.TableKeyFile, &cfg.Web} {
+	for _, p := range []*string{&cfg.POS.SecretFile, &cfg.TableKeyFile} {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(dir, *p)
 		}

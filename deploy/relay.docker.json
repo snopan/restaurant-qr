@@ -4,6 +4,7 @@
   },
   "public": {
     "listen": ":8090",
-    "clientIPHeader": "CF-Connecting-IP"
+    "clientIPHeader": "CF-Connecting-IP",
+    "allowOrigins": ["https://firsttaste.com.au"]
   }
 }

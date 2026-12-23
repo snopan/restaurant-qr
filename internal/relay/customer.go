@@ -18,36 +18,48 @@ import (
 // maxWait caps how long GET /order/api/orders/{id}?wait=N holds a request open.
 const maxWait = 25 * time.Second
 
-// Base is the path the ordering page and its API are served under, so the
-// rest of the domain can be the restaurant's own site.
+// Base is the path the API is served under.
 const Base = "/order"
 
-// PublicHandler serves customers: the ordering page and its API.
+// PublicHandler serves the customers' API. The page itself is elsewhere
+// (GitHub Pages, the qr-frontend repo) and calls it cross-origin, so the
+// answers carry CORS headers for Options.AllowOrigins.
 //
-//	GET  /order/                      the page
 //	GET  /order/api/table?t=TOKEN     the table, whether it can order, and the menu
 //	POST /order/api/orders            {"token", "id", "lines": [{"itemId", "qty"}]}
 //	GET  /order/api/orders/{id}       the order's state; ?wait=N waits up to N
 //	                                  seconds for it to change
-//
-// / and /order redirect to /order/, keeping the query, so codes printed
-// for the domain's root still work.
 func (r *Relay) PublicHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+Base+"/api/table", r.getTable)
 	mux.HandleFunc("POST "+Base+"/api/orders", r.placeOrder)
 	mux.HandleFunc("GET "+Base+"/api/orders/{id}", r.getOrder)
-	mux.Handle("GET "+Base+"/", http.StripPrefix(Base, http.FileServerFS(r.opts.Web)))
-	toPage := func(w http.ResponseWriter, req *http.Request) {
-		target := Base + "/"
-		if req.URL.RawQuery != "" {
-			target += "?" + req.URL.RawQuery
-		}
-		http.Redirect(w, req, target, http.StatusFound)
+	// The browser's preflight for the POST, whose JSON body needs one.
+	mux.HandleFunc("OPTIONS "+Base+"/api/", func(w http.ResponseWriter, req *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	return securityHeaders(r.cors(mux))
+}
+
+// cors lets the page's origins read the API's answers. Other origins get
+// the answers without the headers, which browsers then refuse to show the
+// page that asked.
+func (r *Relay) cors(next http.Handler) http.Handler {
+	allowed := make(map[string]bool, len(r.opts.AllowOrigins))
+	for _, o := range r.opts.AllowOrigins {
+		allowed[o] = true
 	}
-	mux.HandleFunc("GET /{$}", toPage)
-	mux.HandleFunc("GET "+Base, toPage)
-	return securityHeaders(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		h := w.Header()
+		h.Add("Vary", "Origin")
+		if origin := req.Header.Get("Origin"); allowed[origin] {
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Set("Access-Control-Allow-Methods", "GET, POST")
+			h.Set("Access-Control-Allow-Headers", "Content-Type")
+			h.Set("Access-Control-Max-Age", "600")
+		}
+		next.ServeHTTP(w, req)
+	})
 }
 
 // apiError is every error the API answers with. Code is for the page to
@@ -306,18 +318,9 @@ func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
-		// The table token is in the page's URL: never send it on.
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("X-Frame-Options", "DENY")
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
-		if strings.HasPrefix(req.URL.Path, Base+"/api/") {
-			h.Set("Cache-Control", "no-store")
-		} else {
-			// The page's files carry no version in their names: without this a
-			// CDN in front (e.g. Cloudflare) keeps serving the old app.js after
-			// a deploy, next to the new index.html.
-			h.Set("Cache-Control", "no-cache")
-		}
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		h.Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, req)
 	})
 }

@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/snopan/qr/internal/config"
 	"github.com/snopan/qr/internal/relay"
-	"github.com/snopan/qr/web"
 )
 
 func main() {
@@ -42,13 +40,12 @@ func run(path string) error {
 	if err != nil {
 		return err
 	}
-	var page fs.FS = web.Page
-	if cfg.Web != "" {
-		page = os.DirFS(cfg.Web)
+	if len(cfg.Public.AllowOrigins) == 0 {
+		log.Printf("config: public.allowOrigins is empty: browsers will refuse the API's answers to the ordering page")
 	}
 	r := relay.New(relay.Options{
 		Secret: secret, Signer: signer, Limits: cfg.Limits,
-		ClientIPHeader: cfg.Public.ClientIPHeader, Web: page,
+		ClientIPHeader: cfg.Public.ClientIPHeader, AllowOrigins: cfg.Public.AllowOrigins,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

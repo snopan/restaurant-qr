@@ -5,10 +5,10 @@
   },
   "public": {
     "listen": "127.0.0.1:8090",
-    "clientIPHeader": "X-Forwarded-For"
+    "clientIPHeader": "X-Forwarded-For",
+    "allowOrigins": ["https://firsttaste.com.au", "http://localhost:8000"]
   },
   "tableKeyFile": "table.key",
-  "web": "",
   "limits": {
     "maxLines": 30,
     "maxQty": 20,

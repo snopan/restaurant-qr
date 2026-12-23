@@ -7,7 +7,6 @@
 package relay
 
 import (
-	"io/fs"
 	"sync"
 	"time"
 
@@ -58,8 +57,9 @@ type Options struct {
 	// address in, e.g. "X-Forwarded-For". Empty uses the connection's
 	// address. Only set it when the proxy is the only way in.
 	ClientIPHeader string
-	// Web is the customer page (index.html and its assets).
-	Web fs.FS
+	// AllowOrigins are the origins the customer page is served from, e.g.
+	// "https://firsttaste.com.au", which may read the API's answers.
+	AllowOrigins []string
 }
 
 // Reasons the relay gives on its own, alongside protocol.Reason*.

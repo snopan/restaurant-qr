@@ -5,7 +5,8 @@ counter. The relay passes orders between their phones and the POS
 (`../pos`) without the POS ever being reachable from the internet:
 
 ```
-phone ──HTTPS──▶ proxy ──▶ relay (public listener)
+phone ──HTTPS──▶ GitHub Pages (the page, qr-frontend)
+phone ──HTTPS──▶ proxy ──▶ relay (public listener: the API)
                            relay (tailnet listener) ◀──WebSocket── POS (dials out)
 ```
 
@@ -21,21 +22,11 @@ The message types are in [`protocol`](protocol/protocol.go), which the POS
 imports (its `go.mod` points at this folder with `replace ../qr`). Bump
 `protocol.Version` on any change the other side cannot read.
 
-The customer page is [`web/`](web/): plain HTML, CSS and JavaScript, no build
-step, built into the relay binary. Set `"web": "web"` in `relay.json` to
-serve it from the folder while working on it.
-
-The page shows either English or Chinese (a toggle in the header,
-remembered on the phone; it starts from the phone's language). A dish with
-no `nameEn` shows its Chinese name in English too. It keeps the orders
-placed from the phone for 12 hours, per table, and shows them under the
-receipt icon: what was ordered, the totals, and whether each was paid.
-
-Dish photos: set `image` on a menu item (see `protocol.Item`) and the page
-shows it on the menu, in the dish sheet and in the cart; dishes without one
-show as text rows. The page's Content-Security-Policy only loads images from
-the relay, so put the photos in `web/images/` and add `images` to the
-`//go:embed` line in [`web/embed.go`](web/embed.go).
+The customer page is not in this repo: it is in `qr-frontend`, plain HTML,
+CSS and JavaScript served by GitHub Pages at `https://firsttaste.com.au/order/`.
+It calls this relay's API at `https://api.firsttaste.com.au/order/api/…`
+cross-origin, so `public.allowOrigins` in `relay.json` must list the page's
+origin, or browsers refuse the answers.
 
 ## Customer API
 

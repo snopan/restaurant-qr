@@ -10,16 +10,13 @@
 #   make logs       follow relay.log
 #   make run        run it in this terminal instead (stop the service first)
 #   make test       run the tests
-#   make web        serve only the page from web/ (no relay), to see how it
-#                   looks when the relay can't be reached; WEB_PORT=8091
 
 LABEL  := local.qr-relay
 PLIST  := $(HOME)/Library/LaunchAgents/$(LABEL).plist
 DOMAIN := gui/$(shell id -u)
 BIN    := bin/relay
-WEB_PORT ?= 8091
 
-.PHONY: build install check-free restart stop start uninstall status logs run test web
+.PHONY: build install check-free restart stop start uninstall status logs run test
 
 build:
 	go build -trimpath -o $(BIN) ./cmd/relay
@@ -75,9 +72,3 @@ run:
 test:
 	go test ./...
 
-# web serves the page's files with no relay behind them, so every /api call
-# fails and the page shows its "couldn't reach the restaurant" screen. Edits
-# to web/ show on reload. The ?t= value only has to be non-empty.
-web:
-	@echo "open http://localhost:$(WEB_PORT)/?t=test  (Ctrl-C to stop)"
-	python3 -m http.server $(WEB_PORT) --bind 127.0.0.1 --directory web

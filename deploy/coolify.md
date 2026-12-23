@@ -7,13 +7,14 @@ builds the root [`Dockerfile`](../Dockerfile), which runs the relay with
 [`relay.docker.json`](relay.docker.json).
 
 ```
-phone ──HTTPS──▶ Cloudflare ──tunnel──▶ Coolify proxy ──▶ relay :8090
+phone ──HTTPS──▶ GitHub Pages (firsttaste.com.au: the page, qr-frontend)
+phone ──HTTPS──▶ Cloudflare ──tunnel──▶ Coolify proxy ──▶ relay :8090 (api.firsttaste.com.au)
 POS ──Tailscale──▶ <host tailnet IP>:7443 ──────────────▶ relay :7443
 ```
 
 | Port | What | Who reaches it |
 |---|---|---|
-| `8090` | customer page and API | phones, through the Cloudflare Tunnel |
+| `8090` | customers' API | phones, through the Cloudflare Tunnel |
 | `7443` | POS WebSocket, `/healthz` | the POS, over Tailscale only |
 
 The relay keeps nothing on disk, so it needs no volumes. A redeploy drops
@@ -40,7 +41,9 @@ Coolify's proxy sends each to its app.
 **Zero Trust → Networks → Tunnels** → the tunnel Coolify uses → **Public
 Hostname** → **Add a public hostname**:
 
-- Hostname `firsttaste.com.au` (leave the subdomain empty)
+- Hostname `api.firsttaste.com.au` (subdomain `api`). The root,
+  `firsttaste.com.au`, is the page on GitHub Pages: see `qr-frontend`'s
+  README.
 - Service: the same as the existing hostnames use, e.g. `http://localhost:80`
   (cloudflared on the host) or `http://coolify-proxy:80` (cloudflared in a
   container on Coolify's network)
@@ -54,7 +57,7 @@ Cloudflare makes the DNS record itself.
 `main`.
 
 - **Build pack**: `Dockerfile`, location `/Dockerfile`
-- **Domains**: `http://firsttaste.com.au`. Use `http`: Cloudflare
+- **Domains**: `http://api.firsttaste.com.au`. Use `http`: Cloudflare
   serves HTTPS, and Coolify must not try to get a certificate itself.
 - **Ports Exposes**: `8090`
 - **Port Mappings**: `<host tailnet IP>:7443:7443`, e.g. `100.64.0.20:7443:7443`.
@@ -74,7 +77,10 @@ Cloudflare makes the DNS record itself.
   and the table tokens stay the same. A new `QR_TABLE_KEY` voids every
   printed code.
 
-Deploy once by hand and check `https://firsttaste.com.au/order/` loads.
+Deploy once by hand and check
+`https://api.firsttaste.com.au/order/api/table?t=x` answers
+`{"error":"bad-token",…}`. The page is at `https://firsttaste.com.au/order/`
+once `qr-frontend` is on GitHub Pages.
 
 ## 4. Deploys from GitHub
 
