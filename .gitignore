@@ -1,0 +1,7 @@
+# Secrets: never commit these.
+*.secret
+*.key
+relay.json
+/bin/
+/qrcodes/
+relay.log

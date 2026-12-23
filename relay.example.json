@@ -1,0 +1,24 @@
+{
+  "pos": {
+    "listen": "100.64.0.10:7443",
+    "secretFile": "pos.secret"
+  },
+  "public": {
+    "listen": "127.0.0.1:8090",
+    "clientIPHeader": "X-Forwarded-For"
+  },
+  "tableKeyFile": "table.key",
+  "web": "",
+  "limits": {
+    "maxLines": 30,
+    "maxQty": 20,
+    "maxTotal": 50000,
+    "tableOrders": 6,
+    "ipOrders": 10,
+    "window": "10m",
+    "ackWait": "5s",
+    "sendTimeout": "2m",
+    "keep": "6h",
+    "maxPending": "12h"
+  }
+}

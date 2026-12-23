@@ -1,0 +1,308 @@
+package relay
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/snopan/qr/protocol"
+)
+
+// maxWait caps how long GET /api/orders/{id}?wait=N holds a request open.
+const maxWait = 25 * time.Second
+
+// PublicHandler serves customers: the ordering page and its API.
+//
+//	GET  /api/table?t=TOKEN     the table, whether it can order, and the menu
+//	POST /api/orders            {"token", "id", "lines": [{"itemId", "qty"}]}
+//	GET  /api/orders/{id}       the order's state; ?wait=N waits up to N
+//	                            seconds for it to change
+func (r *Relay) PublicHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/table", r.getTable)
+	mux.HandleFunc("POST /api/orders", r.placeOrder)
+	mux.HandleFunc("GET /api/orders/{id}", r.getOrder)
+	mux.Handle("GET /", http.FileServerFS(r.opts.Web))
+	return securityHeaders(mux)
+}
+
+// apiError is every error the API answers with. Code is for the page to
+// pick its message from; Message is English, for logs and debugging.
+type apiError struct {
+	Code    string `json:"error"`
+	Message string `json:"message"`
+	// Reason says why the table cannot order, with "unavailable".
+	Reason string `json:"reason,omitempty"`
+	// Item is the dish an "item" error is about.
+	Item string `json:"item,omitempty"`
+}
+
+func fail(w http.ResponseWriter, status int, e apiError) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(e)
+}
+
+type tableView struct {
+	Table     string `json:"table"`
+	Available bool   `json:"available"`
+	// Reason is why not: "offline", "closed" or "unknown-table".
+	Reason string         `json:"reason,omitempty"`
+	Menu   *protocol.Menu `json:"menu,omitempty"`
+}
+
+func (r *Relay) getTable(w http.ResponseWriter, req *http.Request) {
+	table, ok := r.opts.Signer.Verify(req.URL.Query().Get("t"))
+	if !ok {
+		fail(w, http.StatusNotFound, apiError{Code: "bad-token", Message: "this QR code is not ours, or is out of date"})
+		return
+	}
+	r.mu.Lock()
+	view := tableView{Table: table}
+	if reason := r.unavailable(table); reason != "" {
+		view.Reason = reason
+	} else {
+		menu := r.menu
+		view.Available, view.Menu = true, &menu
+	}
+	r.mu.Unlock()
+	writeJSON(w, view)
+}
+
+// unavailable says why table cannot order now, or "" if it can; the caller
+// holds the lock.
+func (r *Relay) unavailable(table string) string {
+	switch {
+	case r.pos == nil:
+		return reasonOffline
+	case !r.open:
+		return protocol.ReasonClosed
+	case !r.tables[table]:
+		return protocol.ReasonUnknownTable
+	}
+	return ""
+}
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+type placeBody struct {
+	Token string          `json:"token"`
+	ID    string          `json:"id"`
+	Lines []protocol.Line `json:"lines"`
+}
+
+func (r *Relay) placeOrder(w http.ResponseWriter, req *http.Request) {
+	req.Body = http.MaxBytesReader(w, req.Body, 64<<10)
+	var body placeBody
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		fail(w, http.StatusBadRequest, apiError{Code: "bad-request", Message: err.Error()})
+		return
+	}
+	table, ok := r.opts.Signer.Verify(body.Token)
+	if !ok {
+		fail(w, http.StatusNotFound, apiError{Code: "bad-token", Message: "this QR code is not ours, or is out of date"})
+		return
+	}
+	body.ID = strings.ToLower(body.ID)
+	if !uuidPattern.MatchString(body.ID) {
+		fail(w, http.StatusBadRequest, apiError{Code: "bad-request", Message: "id must be a UUID"})
+		return
+	}
+	o, status, apiErr := r.accept(table, body, clientIP(req, r.opts.ClientIPHeader))
+	if status != 0 {
+		fail(w, status, apiErr)
+		return
+	}
+	r.wait(req.Context(), o, r.opts.Limits.AckWait.D())
+	writeJSON(w, r.view(o))
+}
+
+// accept checks an order and passes it to the POS. A repeat of an order
+// already placed returns that order. On failure it returns an HTTP status.
+func (r *Relay) accept(table string, body placeBody, ip string) (*order, int, apiError) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if o := r.orders[body.ID]; o != nil {
+		if o.submit.TableID != table {
+			return nil, http.StatusConflict, apiError{Code: "bad-request", Message: "id already used"}
+		}
+		return o, 0, apiError{}
+	}
+	if reason := r.unavailable(table); reason != "" {
+		return nil, http.StatusServiceUnavailable, apiError{Code: "unavailable", Reason: reason, Message: "ordering is not available: " + reason}
+	}
+	lines, total, status, apiErr := r.price(body.Lines)
+	if status != 0 {
+		return nil, status, apiErr
+	}
+	now := r.now()
+	if !r.tableLimit.allow(table, now) || !r.ipLimit.allow(ip, now) {
+		log.Printf("orders: rate limited table %s from %s", table, ip)
+		return nil, http.StatusTooManyRequests, apiError{Code: "rate-limited", Message: "too many orders, please ask at the counter"}
+	}
+	submit := protocol.Submit{
+		Kind: protocol.KindSubmit, ID: body.ID, TableID: table,
+		MenuVersion: r.menu.Version, At: now,
+	}
+	for _, l := range lines {
+		submit.Lines = append(submit.Lines, protocol.Line{ItemID: l.ItemID, Qty: l.Qty})
+	}
+	o := &order{
+		submit: submit, lines: lines, total: total,
+		state:     protocol.OrderState{ID: body.ID, TableID: table},
+		submitted: now, updated: now, changed: make(chan struct{}),
+	}
+	r.orders[body.ID] = o
+	r.sendToPOS(submit)
+	log.Printf("orders: %s table %s, %d dishes, %s, from %s", body.ID, table, len(lines), money(total), ip)
+	return o, 0, apiError{}
+}
+
+// price checks the lines against the menu, adding up repeats of a dish;
+// the caller holds the lock.
+func (r *Relay) price(in []protocol.Line) ([]protocol.OrderLine, int, int, apiError) {
+	l := r.opts.Limits
+	var lines []protocol.OrderLine
+	at := map[string]int{}
+	total := 0
+	for _, line := range in {
+		item, ok := r.menu.Find(line.ItemID)
+		if !ok {
+			return nil, 0, http.StatusConflict, apiError{Code: "unknown-item", Item: line.ItemID, Message: "not on the menu: " + line.ItemID}
+		}
+		if item.SoldOut {
+			return nil, 0, http.StatusConflict, apiError{Code: "sold-out", Item: item.ID, Message: "sold out: " + item.ID}
+		}
+		if line.Qty <= 0 {
+			return nil, 0, http.StatusBadRequest, apiError{Code: "bad-request", Item: item.ID, Message: "quantity must be at least 1"}
+		}
+		i, seen := at[item.ID]
+		if !seen {
+			i = len(lines)
+			at[item.ID] = i
+			lines = append(lines, protocol.OrderLine{ItemID: item.ID, Name: item.Name, NameEn: item.NameEn, Price: item.Price})
+		}
+		lines[i].Qty += line.Qty
+		if lines[i].Qty > l.MaxQty {
+			return nil, 0, http.StatusBadRequest, apiError{Code: "too-large", Item: item.ID, Message: fmt.Sprintf("at most %d of one dish", l.MaxQty)}
+		}
+		total += item.Price * line.Qty
+	}
+	switch {
+	case len(lines) == 0:
+		return nil, 0, http.StatusBadRequest, apiError{Code: "bad-request", Message: "the order is empty"}
+	case len(lines) > l.MaxLines:
+		return nil, 0, http.StatusBadRequest, apiError{Code: "too-large", Message: fmt.Sprintf("at most %d different dishes", l.MaxLines)}
+	case total > l.MaxTotal:
+		return nil, 0, http.StatusBadRequest, apiError{Code: "too-large", Message: "order is over " + money(l.MaxTotal)}
+	}
+	return lines, total, 0, apiError{}
+}
+
+func (r *Relay) getOrder(w http.ResponseWriter, req *http.Request) {
+	r.mu.Lock()
+	o := r.orders[strings.ToLower(req.PathValue("id"))]
+	r.mu.Unlock()
+	if o == nil {
+		fail(w, http.StatusNotFound, apiError{Code: "not-found", Message: "no such order"})
+		return
+	}
+	if secs, err := strconv.Atoi(req.URL.Query().Get("wait")); err == nil && secs > 0 {
+		r.wait(req.Context(), o, min(time.Duration(secs)*time.Second, maxWait))
+	}
+	writeJSON(w, r.view(o))
+}
+
+// wait returns when the order changes, or after d. An order the POS has
+// answered only waits for its next change if it is still pending.
+func (r *Relay) wait(ctx context.Context, o *order, d time.Duration) {
+	r.mu.Lock()
+	changed, final := o.changed, o.state.Status != "" && o.state.Status.Final()
+	r.mu.Unlock()
+	if final {
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-changed:
+	case <-t.C:
+	case <-ctx.Done():
+	}
+}
+
+// orderView is what the customer's page sees of an order.
+type orderView struct {
+	ID     string `json:"id"`
+	Table  string `json:"table"`
+	Status string `json:"status"` // "sending", or a protocol.Status
+	Code   string `json:"code,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// Total and Lines are the POS's once it has answered (the cashier may
+	// change the order), the relay's before.
+	Total       int                  `json:"total"`
+	Lines       []protocol.OrderLine `json:"lines"`
+	SubmittedAt time.Time            `json:"submittedAt"`
+}
+
+func (r *Relay) view(o *order) orderView {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	v := orderView{
+		ID: o.submit.ID, Table: o.submit.TableID, Status: string(o.state.Status),
+		Code: o.state.Code, Reason: o.state.Reason, Total: o.total,
+		Lines: append([]protocol.OrderLine{}, o.lines...), SubmittedAt: o.submitted,
+	}
+	if v.Status == "" {
+		v.Status = statusSending
+	}
+	if len(o.state.Lines) > 0 {
+		v.Total, v.Lines = o.state.Total, append([]protocol.OrderLine{}, o.state.Lines...)
+	}
+	return v
+}
+
+// clientIP is the customer's address: the last entry of header if set (the
+// one the proxy in front of the relay added), else the connection's.
+func clientIP(req *http.Request, header string) string {
+	if header != "" {
+		if v := req.Header.Get(header); v != "" {
+			parts := strings.Split(v, ",")
+			return strings.TrimSpace(parts[len(parts)-1])
+		}
+	}
+	host, _, err := net.SplitHostPort(req.RemoteAddr)
+	if err != nil {
+		return req.RemoteAddr
+	}
+	return host
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		// The table token is in the page's URL: never send it on.
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+		if strings.HasPrefix(req.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, req)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+func money(cents int) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }

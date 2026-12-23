@@ -1,0 +1,257 @@
+package relay
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"reflect"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/snopan/qr/protocol"
+)
+
+const (
+	helloTimeout = 10 * time.Second
+	pingEvery    = 15 * time.Second
+	pingTimeout  = 10 * time.Second
+	writeTimeout = 10 * time.Second
+	// sendBuffer is how many messages may queue for the POS; a POS that
+	// falls this far behind is dropped and resent everything on reconnect.
+	sendBuffer = 64
+)
+
+// posConn is the connected POS.
+type posConn struct {
+	send   chan []byte
+	cancel context.CancelFunc
+}
+
+// POSHandler serves the POS's WebSocket. Put it only on the tailnet
+// listener.
+func (r *Relay) POSHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+protocol.Path, r.servePOS)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
+	return mux
+}
+
+func (r *Relay) servePOS(w http.ResponseWriter, req *http.Request) {
+	if !r.authorized(req) {
+		log.Printf("pos: refused %s: bad secret", req.RemoteAddr)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	conn, err := websocket.Accept(w, req, nil)
+	if err != nil {
+		return
+	}
+	conn.SetReadLimit(4 << 20)
+	ctx, cancel := context.WithCancel(req.Context())
+	defer cancel()
+
+	hello, err := readHello(ctx, conn)
+	if err != nil {
+		log.Printf("pos: %s: %v", req.RemoteAddr, err)
+		conn.Close(websocket.StatusPolicyViolation, err.Error())
+		return
+	}
+	pc := &posConn{send: make(chan []byte, sendBuffer), cancel: cancel}
+	resend := r.attach(pc, hello)
+	defer r.detach(pc)
+	log.Printf("pos: connected from %s: %d tables, open %v, %d orders, resending %d",
+		req.RemoteAddr, len(hello.Tables), hello.Open, len(hello.Orders), len(resend))
+
+	go func() {
+		defer cancel()
+		for {
+			_, data, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			if err := r.handle(data); err != nil {
+				log.Printf("pos: %v", err)
+			}
+		}
+	}()
+	err = r.writeLoop(ctx, conn, pc, resend)
+	log.Printf("pos: disconnected: %v", err)
+	conn.Close(websocket.StatusGoingAway, "")
+}
+
+func (r *Relay) writeLoop(ctx context.Context, conn *websocket.Conn, pc *posConn, resend [][]byte) error {
+	write := func(data []byte) error {
+		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
+		defer cancel()
+		return conn.Write(wctx, websocket.MessageText, data)
+	}
+	for _, data := range resend {
+		if err := write(data); err != nil {
+			return err
+		}
+	}
+	ping := time.NewTicker(pingEvery)
+	defer ping.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case data := <-pc.send:
+			if err := write(data); err != nil {
+				return err
+			}
+		case <-ping.C:
+			pctx, cancel := context.WithTimeout(ctx, pingTimeout)
+			err := conn.Ping(pctx)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("ping: %w", err)
+			}
+		}
+	}
+}
+
+func (r *Relay) authorized(req *http.Request) bool {
+	got, ok := strings.CutPrefix(req.Header.Get(protocol.AuthHeader), protocol.AuthScheme)
+	return ok && r.opts.Secret != "" && subtle.ConstantTimeCompare([]byte(got), []byte(r.opts.Secret)) == 1
+}
+
+func readHello(ctx context.Context, conn *websocket.Conn) (protocol.Hello, error) {
+	ctx, cancel := context.WithTimeout(ctx, helloTimeout)
+	defer cancel()
+	var hello protocol.Hello
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		return hello, fmt.Errorf("waiting for hello: %w", err)
+	}
+	if err := json.Unmarshal(data, &hello); err != nil || hello.Kind != protocol.KindHello {
+		return hello, errors.New("first message must be hello")
+	}
+	if hello.Protocol != protocol.Version {
+		return hello, fmt.Errorf("protocol %d, relay speaks %d", hello.Protocol, protocol.Version)
+	}
+	return hello, nil
+}
+
+// attach makes pc the POS, dropping any older connection, and takes the
+// state in hello. It returns the submits the POS has not answered yet.
+func (r *Relay) attach(pc *posConn, hello protocol.Hello) [][]byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pos != nil {
+		r.pos.cancel()
+	}
+	r.pos = pc
+	r.menu = hello.Menu
+	r.open = hello.Open
+	r.tables = map[string]bool{}
+	for _, t := range hello.Tables {
+		r.tables[t] = true
+	}
+	for _, st := range hello.Orders {
+		r.learn(st)
+	}
+	var resend [][]byte
+	for _, o := range r.orders {
+		if o.state.Status == "" {
+			data, _ := json.Marshal(o.submit)
+			resend = append(resend, data)
+		}
+	}
+	return resend
+}
+
+func (r *Relay) detach(pc *posConn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pos == pc {
+		r.pos = nil
+	}
+}
+
+// handle takes one message from the POS.
+func (r *Relay) handle(data []byte) error {
+	kind, err := protocol.KindOf(data)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch kind {
+	case protocol.KindMenu:
+		var m protocol.MenuMsg
+		if err := json.Unmarshal(data, &m); err != nil {
+			return fmt.Errorf("menu: %w", err)
+		}
+		r.menu = m.Menu
+	case protocol.KindOpen:
+		var m protocol.OpenMsg
+		if err := json.Unmarshal(data, &m); err != nil {
+			return fmt.Errorf("open: %w", err)
+		}
+		r.open = m.Open
+		log.Printf("pos: QR ordering open %v", m.Open)
+	case protocol.KindOrder:
+		var m protocol.OrderMsg
+		if err := json.Unmarshal(data, &m); err != nil {
+			return fmt.Errorf("order: %w", err)
+		}
+		r.learn(m.Order)
+	default:
+		// A newer POS may send kinds this relay does not know yet.
+		log.Printf("pos: ignoring %q message", kind)
+	}
+	return nil
+}
+
+// learn records the POS's state for an order; the caller holds the lock.
+// The POS is the source of truth, so its state always wins.
+func (r *Relay) learn(st protocol.OrderState) {
+	if st.ID == "" || st.Status == "" {
+		return
+	}
+	o := r.orders[st.ID]
+	if o == nil {
+		now := r.now()
+		o = &order{
+			submit:    protocol.Submit{ID: st.ID, TableID: st.TableID},
+			submitted: now, changed: make(chan struct{}),
+		}
+		r.orders[st.ID] = o
+	}
+	if o.submit.TableID != st.TableID {
+		log.Printf("pos: order %s is for table %s, POS says %s: ignored", st.ID, o.submit.TableID, st.TableID)
+		return
+	}
+	if reflect.DeepEqual(o.state, st) {
+		return
+	}
+	r.setState(o, st)
+}
+
+// sendToPOS queues a message for the POS; the caller holds the lock. It
+// reports false if no POS is connected. A POS too far behind is dropped:
+// it reconnects and the relay resends what it has not answered.
+func (r *Relay) sendToPOS(msg any) bool {
+	if r.pos == nil {
+		return false
+	}
+	data, err := json.Marshal(msg)
+	if err != nil {
+		log.Printf("pos: marshal: %v", err)
+		return false
+	}
+	select {
+	case r.pos.send <- data:
+	default:
+		log.Printf("pos: send queue full, dropping the connection")
+		r.pos.cancel()
+		r.pos = nil
+	}
+	return true
+}
