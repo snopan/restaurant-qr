@@ -288,7 +288,7 @@ async function api(path, options = {}) {
 // then null it only refreshes what the page knows.
 async function loadTable({ then = "menu" } = {}) {
   try {
-    const tbl = await api(`/api/table?t=${encodeURIComponent(token)}`);
+    const tbl = await api(`api/table?t=${encodeURIComponent(token)}`);
     if (!tbl.available) {
       return show({ table: tbl.table, reason: tbl.reason, menu: null, ...(then === null ? {} : { view: "unavailable" }) });
     }
@@ -307,7 +307,7 @@ async function placeOrder() {
   const lines = [...state.cart].map(([itemId, qty]) => ({ itemId, qty }));
   show({ busy: true, notice: "" });
   try {
-    const order = await api("/api/orders", { method: "POST", body: JSON.stringify({ token, id, lines }) });
+    const order = await api("api/orders", { method: "POST", body: JSON.stringify({ token, id, lines }) });
     store.remove("placing");
     remember(order);
     show({ busy: false, cart: new Map(), orderId: id, view: "status" });
@@ -344,7 +344,7 @@ async function follow(id) {
   try {
     while (isLive(findOrder(id)?.status)) {
       try {
-        const order = await api(`/api/orders/${id}${wait}`);
+        const order = await api(`api/orders/${id}${wait}`);
         wait = "?wait=25";
         remember(order);
         show({});

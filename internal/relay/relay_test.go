@@ -126,7 +126,7 @@ func (e *env) waitFor(cond func() bool) {
 
 func (e *env) get(path string, out any) int {
 	e.t.Helper()
-	res, err := http.Get(e.public.URL + path)
+	res, err := http.Get(e.public.URL + Base + path)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func (e *env) get(path string, out any) int {
 func (e *env) place(body placeBody, out any) int {
 	e.t.Helper()
 	data, _ := json.Marshal(body)
-	res, err := http.Post(e.public.URL+"/api/orders", "application/json", bytes.NewReader(data))
+	res, err := http.Post(e.public.URL+Base+"/api/orders", "application/json", bytes.NewReader(data))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -347,13 +347,25 @@ func TestSweep(t *testing.T) {
 
 func TestPage(t *testing.T) {
 	e := newEnv(t, nil)
-	res, err := http.Get(e.public.URL + "/")
+	res, err := http.Get(e.public.URL + Base + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
 	if res.StatusCode != 200 || res.Header.Get("Referrer-Policy") != "no-referrer" {
 		t.Errorf("page: %d %v", res.StatusCode, res.Header)
+	}
+	// Codes printed for the root, and /order without the slash, land on the page.
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for path, want := range map[string]string{"/?t=x": Base + "/?t=x", Base + "?t=x": Base + "/?t=x"} {
+		res, err := noFollow.Get(e.public.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusFound || res.Header.Get("Location") != want {
+			t.Errorf("%s: %d %q, want %q", path, res.StatusCode, res.Header.Get("Location"), want)
+		}
 	}
 	// The POS's socket is not on the public listener.
 	if res, _ := http.Get(e.public.URL + protocol.Path); res.StatusCode != 404 {

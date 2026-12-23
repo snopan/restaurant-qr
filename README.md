@@ -41,9 +41,9 @@ the relay, so put the photos in `web/images/` and add `images` to the
 
 | | |
 |---|---|
-| `GET /api/table?t=TOKEN` | the table, `available`, and the menu when it is |
-| `POST /api/orders` | `{"token", "id": "<uuid>", "lines": [{"itemId", "qty"}]}`; the same id sent twice is one order |
-| `GET /api/orders/{id}?wait=25` | the order's state, waiting up to 25 s for it to change |
+| `GET /order/api/table?t=TOKEN` | the table, `available`, and the menu when it is |
+| `POST /order/api/orders` | `{"token", "id": "<uuid>", "lines": [{"itemId", "qty"}]}`; the same id sent twice is one order |
+| `GET /order/api/orders/{id}?wait=25` | the order's state, waiting up to 25 s for it to change |
 
 Order status: `sending` (the POS has not answered), `pending` (go to the
 counter and show `code`), `paid`, `dismissed`, `expired`, or `rejected`
@@ -74,7 +74,7 @@ Print the table codes (re-run after rotating `table.key`, which voids every
 printed code):
 
 ```sh
-go run ./cmd/qrcodes -key table.key -url https://order.example.com \
+go run ./cmd/qrcodes -key table.key -url https://firsttaste.com.au/order \
   -out qrcodes -floor ../pos/deploy/pos.json
 ```
 

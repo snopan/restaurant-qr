@@ -1,8 +1,8 @@
 // Command qrcodes writes a signed QR code per table, as SVG files plus a
 // sheet to print.
 //
-//	qrcodes -key table.key -url https://order.example.com -out codes A1 A2 B1
-//	qrcodes -key table.key -url https://order.example.com -out codes -floor ../pos/deploy/pos.json
+//	qrcodes -key table.key -url https://firsttaste.com.au/order -out codes A1 A2 B1
+//	qrcodes -key table.key -url https://firsttaste.com.au/order -out codes -floor ../pos/deploy/pos.json
 //
 // -floor reads the table ids from the POS's pos.json.
 package main
@@ -25,7 +25,7 @@ import (
 
 func main() {
 	key := flag.String("key", "table.key", "hex key file the relay signs tables with")
-	base := flag.String("url", "", "the customer page's address, e.g. https://order.example.com")
+	base := flag.String("url", "https://firsttaste.com.au/order", "the customer page's address")
 	out := flag.String("out", "qrcodes", "folder to write into")
 	floor := flag.String("floor", "", "pos.json to read table ids from")
 	flag.Parse()

@@ -15,21 +15,38 @@ import (
 	"github.com/snopan/qr/protocol"
 )
 
-// maxWait caps how long GET /api/orders/{id}?wait=N holds a request open.
+// maxWait caps how long GET /order/api/orders/{id}?wait=N holds a request open.
 const maxWait = 25 * time.Second
+
+// Base is the path the ordering page and its API are served under, so the
+// rest of the domain can be the restaurant's own site.
+const Base = "/order"
 
 // PublicHandler serves customers: the ordering page and its API.
 //
-//	GET  /api/table?t=TOKEN     the table, whether it can order, and the menu
-//	POST /api/orders            {"token", "id", "lines": [{"itemId", "qty"}]}
-//	GET  /api/orders/{id}       the order's state; ?wait=N waits up to N
-//	                            seconds for it to change
+//	GET  /order/                      the page
+//	GET  /order/api/table?t=TOKEN     the table, whether it can order, and the menu
+//	POST /order/api/orders            {"token", "id", "lines": [{"itemId", "qty"}]}
+//	GET  /order/api/orders/{id}       the order's state; ?wait=N waits up to N
+//	                                  seconds for it to change
+//
+// / and /order redirect to /order/, keeping the query, so codes printed
+// for the domain's root still work.
 func (r *Relay) PublicHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/table", r.getTable)
-	mux.HandleFunc("POST /api/orders", r.placeOrder)
-	mux.HandleFunc("GET /api/orders/{id}", r.getOrder)
-	mux.Handle("GET /", http.FileServerFS(r.opts.Web))
+	mux.HandleFunc("GET "+Base+"/api/table", r.getTable)
+	mux.HandleFunc("POST "+Base+"/api/orders", r.placeOrder)
+	mux.HandleFunc("GET "+Base+"/api/orders/{id}", r.getOrder)
+	mux.Handle("GET "+Base+"/", http.StripPrefix(Base, http.FileServerFS(r.opts.Web)))
+	toPage := func(w http.ResponseWriter, req *http.Request) {
+		target := Base + "/"
+		if req.URL.RawQuery != "" {
+			target += "?" + req.URL.RawQuery
+		}
+		http.Redirect(w, req, target, http.StatusFound)
+	}
+	mux.HandleFunc("GET /{$}", toPage)
+	mux.HandleFunc("GET "+Base, toPage)
 	return securityHeaders(mux)
 }
 
@@ -293,7 +310,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
-		if strings.HasPrefix(req.URL.Path, "/api/") {
+		if strings.HasPrefix(req.URL.Path, Base+"/api/") {
 			h.Set("Cache-Control", "no-store")
 		} else {
 			// The page's files carry no version in their names: without this a

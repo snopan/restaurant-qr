@@ -40,7 +40,7 @@ Coolify's proxy sends each to its app.
 **Zero Trust → Networks → Tunnels** → the tunnel Coolify uses → **Public
 Hostname** → **Add a public hostname**:
 
-- Subdomain `order`, domain the company domain
+- Hostname `firsttaste.com.au` (leave the subdomain empty)
 - Service: the same as the existing hostnames use, e.g. `http://localhost:80`
   (cloudflared on the host) or `http://coolify-proxy:80` (cloudflared in a
   container on Coolify's network)
@@ -54,7 +54,7 @@ Cloudflare makes the DNS record itself.
 `main`.
 
 - **Build pack**: `Dockerfile`, location `/Dockerfile`
-- **Domains**: `http://order.company.com`. Use `http`: Cloudflare
+- **Domains**: `http://firsttaste.com.au`. Use `http`: Cloudflare
   serves HTTPS, and Coolify must not try to get a certificate itself.
 - **Ports Exposes**: `8090`
 - **Port Mappings**: `<host tailnet IP>:7443:7443`, e.g. `100.64.0.20:7443:7443`.
@@ -74,7 +74,7 @@ Cloudflare makes the DNS record itself.
   and the table tokens stay the same. A new `QR_TABLE_KEY` voids every
   printed code.
 
-Deploy once by hand and check `https://order.company.com/` loads.
+Deploy once by hand and check `https://firsttaste.com.au/order/` loads.
 
 ## 4. Deploys from GitHub
 
@@ -108,7 +108,7 @@ reach the POS.
    URL changes):
 
    ```sh
-   go run ./cmd/qrcodes -key table.key -url https://order.company.com \
+   go run ./cmd/qrcodes -key table.key -url https://firsttaste.com.au/order \
      -out qrcodes -floor ../pos/deploy/pos.json
    ```
 
