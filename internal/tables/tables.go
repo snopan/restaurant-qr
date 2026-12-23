@@ -39,9 +39,18 @@ func LoadSigner(path string) (*Signer, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := hex.DecodeString(strings.TrimSpace(string(data)))
+	s, err := ParseSigner(string(data))
 	if err != nil {
-		return nil, fmt.Errorf("%s: key must be hex: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return s, nil
+}
+
+// ParseSigner takes a hex key, e.g. from an environment variable.
+func ParseSigner(hexKey string) (*Signer, error) {
+	key, err := hex.DecodeString(strings.TrimSpace(hexKey))
+	if err != nil {
+		return nil, fmt.Errorf("key must be hex: %w", err)
 	}
 	return NewSigner(key)
 }

@@ -1,0 +1,9 @@
+{
+  "pos": {
+    "listen": ":7443"
+  },
+  "public": {
+    "listen": ":8090",
+    "clientIPHeader": "CF-Connecting-IP"
+  }
+}

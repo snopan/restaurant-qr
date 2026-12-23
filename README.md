@@ -65,6 +65,11 @@ login and restarts it if it stops. After that, `make restart` rebuilds and
 restarts it, and `make status` / `make logs` show how it is doing. See the
 [`Makefile`](Makefile) for the rest.
 
+To run it on Coolify instead, with a deploy on every push to `main`, see
+[`deploy/coolify.md`](deploy/coolify.md). There the secrets come from the
+`QR_POS_SECRET` and `QR_TABLE_KEY` environment variables, which also work
+here in place of the files.
+
 Print the table codes (re-run after rotating `table.key`, which voids every
 printed code):
 

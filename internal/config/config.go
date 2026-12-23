@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/snopan/qr/internal/relay"
+	"github.com/snopan/qr/internal/tables"
 )
 
 type Config struct {
@@ -38,6 +39,14 @@ type Public struct {
 	ClientIPHeader string `json:"clientIPHeader"`
 }
 
+// Environment variables that, when set, hold the secrets in place of
+// pos.secretFile and tableKeyFile, e.g. when the relay runs in a container
+// and the platform injects them.
+const (
+	EnvPOSSecret = "QR_POS_SECRET"
+	EnvTableKey  = "QR_TABLE_KEY"
+)
+
 // Load reads path. Relative file names in it are taken from path's folder.
 // Limits left out keep their defaults.
 func Load(path string) (Config, error) {
@@ -58,10 +67,34 @@ func Load(path string) (Config, error) {
 	switch {
 	case cfg.POS.Listen == "" || cfg.Public.Listen == "":
 		return cfg, errors.New("config: pos.listen and public.listen are required")
-	case cfg.POS.SecretFile == "" || cfg.TableKeyFile == "":
-		return cfg, errors.New("config: pos.secretFile and tableKeyFile are required")
+	case cfg.POS.SecretFile == "" && os.Getenv(EnvPOSSecret) == "":
+		return cfg, errors.New("config: pos.secretFile or $" + EnvPOSSecret + " is required")
+	case cfg.TableKeyFile == "" && os.Getenv(EnvTableKey) == "":
+		return cfg, errors.New("config: tableKeyFile or $" + EnvTableKey + " is required")
 	}
 	return cfg, nil
+}
+
+// POSSecret returns $QR_POS_SECRET if it is set, else pos.secretFile's
+// contents.
+func (c Config) POSSecret() (string, error) {
+	if v := os.Getenv(EnvPOSSecret); v != "" {
+		return checkSecret(EnvPOSSecret, v)
+	}
+	return ReadSecret(c.POS.SecretFile)
+}
+
+// TableSigner returns the table signer from $QR_TABLE_KEY if it is set, else
+// from tableKeyFile.
+func (c Config) TableSigner() (*tables.Signer, error) {
+	if v := os.Getenv(EnvTableKey); v != "" {
+		s, err := tables.ParseSigner(v)
+		if err != nil {
+			return nil, fmt.Errorf("$%s: %w", EnvTableKey, err)
+		}
+		return s, nil
+	}
+	return tables.LoadSigner(c.TableKeyFile)
 }
 
 // ReadSecret reads a secret file, e.g. made with `openssl rand -hex 32`.
@@ -70,9 +103,13 @@ func ReadSecret(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s := strings.TrimSpace(string(data))
+	return checkSecret(path, string(data))
+}
+
+func checkSecret(source, s string) (string, error) {
+	s = strings.TrimSpace(s)
 	if len(s) < 32 {
-		return "", fmt.Errorf("%s: secret must be at least 32 characters", path)
+		return "", fmt.Errorf("%s: secret must be at least 32 characters", source)
 	}
 	return s, nil
 }

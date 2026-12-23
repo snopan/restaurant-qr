@@ -295,6 +295,11 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
 		if strings.HasPrefix(req.URL.Path, "/api/") {
 			h.Set("Cache-Control", "no-store")
+		} else {
+			// The page's files carry no version in their names: without this a
+			// CDN in front (e.g. Cloudflare) keeps serving the old app.js after
+			// a deploy, next to the new index.html.
+			h.Set("Cache-Control", "no-cache")
 		}
 		next.ServeHTTP(w, req)
 	})

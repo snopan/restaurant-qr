@@ -18,7 +18,6 @@ import (
 
 	"github.com/snopan/qr/internal/config"
 	"github.com/snopan/qr/internal/relay"
-	"github.com/snopan/qr/internal/tables"
 	"github.com/snopan/qr/web"
 )
 
@@ -35,11 +34,11 @@ func run(path string) error {
 	if err != nil {
 		return err
 	}
-	secret, err := config.ReadSecret(cfg.POS.SecretFile)
+	secret, err := cfg.POSSecret()
 	if err != nil {
 		return err
 	}
-	signer, err := tables.LoadSigner(cfg.TableKeyFile)
+	signer, err := cfg.TableSigner()
 	if err != nil {
 		return err
 	}
