@@ -60,9 +60,9 @@ jobs:
           context: .
           push: true
           tags: |
-            ghcr.io/crag-map/backend:latest
-            ghcr.io/crag-map/backend:${{ github.sha }}
-            ghcr.io/crag-map/backend:v0.0.${{ github.run_number }}
+            ghcr.io/snopan/restaurant-qr:latest
+            ghcr.io/snopan/restaurant-qr:${{ github.sha }}
+            ghcr.io/snopan/restaurant-qr:v0.0.${{ github.run_number }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
       
