@@ -95,3 +95,4 @@ pause QR ordering.
   this is what keeps a compromised relay away from it.
 - Put a TLS proxy (e.g. Caddy) in front of `public.listen`, and set
   `clientIPHeader` only if that proxy is the only way in.
+# restaurant-qr
