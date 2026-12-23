@@ -67,6 +67,11 @@ type Item struct {
 	NameEn  string `json:"nameEn,omitempty"`
 	Price   int    `json:"price"`
 	SoldOut bool   `json:"soldOut,omitempty"`
+	// Image is the URL of a photo of the dish, shown on the customer's
+	// page when set. The page only loads images from the relay itself
+	// (its Content-Security-Policy), so use a path such as
+	// "/images/har-gow.jpg" served from web/.
+	Image string `json:"image,omitempty"`
 }
 
 // Find returns the item with the given id.

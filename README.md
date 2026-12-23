@@ -25,6 +25,18 @@ The customer page is [`web/`](web/): plain HTML, CSS and JavaScript, no build
 step, built into the relay binary. Set `"web": "web"` in `relay.json` to
 serve it from the folder while working on it.
 
+The page shows either English or Chinese (a toggle in the header,
+remembered on the phone; it starts from the phone's language). A dish with
+no `nameEn` shows its Chinese name in English too. It keeps the orders
+placed from the phone for 12 hours, per table, and shows them under the
+receipt icon: what was ordered, the totals, and whether each was paid.
+
+Dish photos: set `image` on a menu item (see `protocol.Item`) and the page
+shows it on the menu, in the dish sheet and in the cart; dishes without one
+show as text rows. The page's Content-Security-Policy only loads images from
+the relay, so put the photos in `web/images/` and add `images` to the
+`//go:embed` line in [`web/embed.go`](web/embed.go).
+
 ## Customer API
 
 | | |
@@ -47,6 +59,11 @@ openssl rand -hex 32 > table.key    # signs the table QR codes
 cp relay.example.json relay.json    # set pos.listen to this box's tailnet IP
 go run ./cmd/relay -config relay.json
 ```
+
+To keep it running on this Mac, `make install` once: launchd starts it at
+login and restarts it if it stops. After that, `make restart` rebuilds and
+restarts it, and `make status` / `make logs` show how it is doing. See the
+[`Makefile`](Makefile) for the rest.
 
 Print the table codes (re-run after rotating `table.key`, which voids every
 printed code):
