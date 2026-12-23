@@ -86,7 +86,6 @@ const strings = {
     heroSub: "Order from your table, then pay at the counter.",
     footnote: "Your order goes to the kitchen once it's paid at the counter.",
     soldOut: "Sold out",
-    add: "Add",
     inCart: (n) => `${n} in cart`,
     viewCart: "View cart",
     yourCart: "Your cart",
@@ -182,7 +181,6 @@ const strings = {
     heroSub: "在座位上点餐，然后到柜台付款。",
     footnote: "在柜台付款后，厨房才开始制作。",
     soldOut: "已售罄",
-    add: "加入",
     inCart: (n) => `已选 ${n}`,
     viewCart: "查看购物车",
     yourCart: "购物车",
@@ -597,8 +595,6 @@ function menuView() {
   return [
     header(),
     h("section", { class: "hero" },
-      h("h1", {}, BRAND),
-      h("p", { class: "hero-en" }, BRAND_EN),
       h("p", { class: "muted" }, t("heroSub")),
     ),
     liveOrderCards(),
@@ -638,12 +634,10 @@ function itemRow(item) {
       h("span", { class: "item-text" },
         h("span", { class: "item-name" }, name(item)),
         h("span", { class: "item-price" }, item.soldOut ? t("soldOut") : money(item.price)),
-        qty === 0 ? null : h("span", { class: "item-in-cart" }, t("inCart", qty)),
       ),
       item.image ? h("span", { class: "media item-media" }, picture(item.image)) : null,
     ),
-    item.soldOut ? null : qty === 0
-      ? h("button", { class: "quick-add", "aria-label": `${t("add")} ${name(item)}`, onclick: () => setQty(item.id, 1) }, icon("plus"))
+    item.soldOut || qty === 0 ? null
       : h("button", { class: "quick-add has-qty", "aria-label": t("inCart", qty), onclick: () => openSheet(item.id) }, String(qty)),
   );
 }
@@ -804,13 +798,15 @@ function cartView() {
             h("div", { class: "cart-line-text" },
               h("span", { class: "item-name" }, name(l)),
               h("span", { class: "muted small" }, money(l.price)),
+            ),
+            h("div", { class: "cart-line-end" },
+              h("span", { class: "line-total" }, money(l.price * l.qty)),
               stepper(l.id, l.qty),
             ),
-            h("span", { class: "line-total" }, money(l.price * l.qty)),
           ),
         ),
       ),
-      h("button", { class: "link", onclick: goMenu }, icon("plus"), t("addMore")),
+      h("button", { class: "link add-more", onclick: goMenu }, icon("plus"), t("addMore")),
       h("div", { class: "totals" },
         h("div", { class: "row" }, h("span", {}, t("subtotal")), h("span", {}, money(total))),
         h("div", { class: "row grand" }, h("span", {}, t("total")), h("span", {}, money(total))),

@@ -108,8 +108,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 /* ---- Menu ---- */
 
 .hero { padding: 24px 16px 4px; }
-.hero h1 { font-size: 28px; letter-spacing: 0.04em; margin-bottom: 0; }
-.hero-en { margin-bottom: 8px; font-size: 13px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
 
 .live-card {
   display: flex; align-items: center; gap: 12px; width: calc(100% - 32px); margin: 12px 16px 0; padding: 14px;
@@ -145,7 +143,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .item-text { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .item-name { font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .item-price { font-size: 15px; color: var(--muted); }
-.item-in-cart { align-self: flex-start; margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--accent); }
 .sold-out .item-name { color: #9a9a98; }
 .sold-out .item-price { font-size: 13px; font-weight: 600; }
 .sold-out .item-media { opacity: 0.45; filter: grayscale(1); }
@@ -164,6 +161,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .quick-add:active { transform: translateY(-50%) scale(0.92); }
 .item.has-image .quick-add:active { transform: scale(0.92); }
 .quick-add.has-qty { background: var(--accent); border-color: var(--accent); color: #fff; }
+
 
 .footnote { padding: 32px 16px 8px; text-align: center; font-size: 13px; color: var(--muted); }
 
@@ -229,6 +227,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .cart-line { display: flex; align-items: flex-start; gap: 14px; padding: 16px 0; border-bottom: 1px solid var(--line); }
 .thumb { flex: none; width: 64px; height: 64px; border-radius: 10px; }
 .cart-line-text { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.add-more { display: flex; margin-left: auto; }
+.cart-line-end { flex: none; display: flex; flex-direction: column; align-items: flex-end; }
 .line-total { font-weight: 600; white-space: nowrap; }
 
 .stepper {
