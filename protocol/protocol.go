@@ -5,8 +5,13 @@
 // The POS always dials out; the relay never connects to the POS. Every
 // message is a JSON object whose "kind" names its type.
 //
-//	POS → relay: hello (first, once), menu, open, order
-//	relay → POS: submit
+//	POS → relay: hello (first, once), menu, open, order, image
+//	relay → POS: submit, image-want
+//
+// Dish photos: the menu names each dish's photo. The relay asks for the
+// photos it does not have (image-want) and the POS sends each one (image),
+// after every hello and menu. The relay keeps them in memory and serves
+// them to customers under the public API.
 //
 // A QR order's life:
 //
@@ -29,7 +34,7 @@ import (
 
 // Version is bumped on any change one side cannot read. The relay closes the
 // connection when the hello names another version.
-const Version = 2
+const Version = 3
 
 // Path is where the relay accepts the POS's WebSocket.
 const Path = "/pos"
@@ -47,7 +52,14 @@ const (
 	KindOpen   = "open"
 	KindOrder  = "order"
 	KindSubmit = "submit"
+	KindImage  = "image"
+	// KindImageWant is "image-want".
+	KindImageWant = "image-want"
 )
+
+// MaxImageBytes is the largest dish photo the POS keeps or sends. It keeps
+// an image message, base64 in JSON, well inside the relay's read limit.
+const MaxImageBytes = 2 << 20
 
 // Menu is what QR customers can order from. Prices are in cents, GST
 // included. Version is the POS's menu version; a submit names the version
@@ -106,10 +118,8 @@ type Item struct {
 	NameEn  string `json:"nameEn,omitempty"`
 	Price   int    `json:"price"`
 	SoldOut bool   `json:"soldOut,omitempty"`
-	// Image is the URL of a photo of the dish, shown on the customer's
-	// page when set. The page only loads images from the relay itself
-	// (its Content-Security-Policy), so use a path such as
-	// "/images/har-gow.jpg" served from web/.
+	// Image is the file name of the dish's photo (see ImageName), or
+	// empty. The relay serves it to customers at /order/images/<name>.
 	Image string `json:"image,omitempty"`
 	// Options are the ids of the menu's option groups the dish offers, in
 	// the order they are asked.
@@ -280,6 +290,20 @@ type OpenMsg struct {
 type OrderMsg struct {
 	Kind  string     `json:"kind"` // KindOrder
 	Order OrderState `json:"order"`
+}
+
+// ImageWantMsg asks the POS for the photos the menu names that the relay
+// does not have.
+type ImageWantMsg struct {
+	Kind  string   `json:"kind"` // KindImageWant
+	Names []string `json:"names"`
+}
+
+// ImageMsg is one dish photo. Data is base64 in the JSON.
+type ImageMsg struct {
+	Kind string `json:"kind"` // KindImage
+	Name string `json:"name"`
+	Data []byte `json:"data"`
 }
 
 // Submit is a customer's order, checked by the relay against the menu it

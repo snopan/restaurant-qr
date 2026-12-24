@@ -29,11 +29,13 @@ const Base = "/order"
 //	POST /order/api/orders            {"token", "id", "lines": [{"itemId", "qty"}]}
 //	GET  /order/api/orders/{id}       the order's state; ?wait=N waits up to N
 //	                                  seconds for it to change
+//	GET  /order/images/{name}         a dish photo the menu names
 func (r *Relay) PublicHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+Base+"/api/table", r.getTable)
 	mux.HandleFunc("POST "+Base+"/api/orders", r.placeOrder)
 	mux.HandleFunc("GET "+Base+"/api/orders/{id}", r.getOrder)
+	mux.HandleFunc("GET "+Base+"/images/{name}", r.getImage)
 	// The browser's preflight for the POST, whose JSON body needs one.
 	mux.HandleFunc("OPTIONS "+Base+"/api/", func(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -98,7 +100,7 @@ func (r *Relay) getTable(w http.ResponseWriter, req *http.Request) {
 	if reason := r.unavailable(table); reason != "" {
 		view.Reason = reason
 	} else {
-		menu := r.menu
+		menu := r.customerMenu()
 		view.Available, view.Menu = true, &menu
 	}
 	r.mu.Unlock()

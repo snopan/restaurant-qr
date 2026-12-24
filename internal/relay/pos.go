@@ -147,7 +147,9 @@ func (r *Relay) attach(pc *posConn, hello protocol.Hello) [][]byte {
 		r.pos.cancel()
 	}
 	r.pos = pc
-	r.menu = hello.Menu
+	// A new connection has not been asked for anything yet.
+	r.asked = map[string]bool{}
+	r.setMenu(hello.Menu)
 	r.open = hello.Open
 	r.tables = map[string]bool{}
 	for _, t := range hello.Tables {
@@ -188,7 +190,9 @@ func (r *Relay) handle(data []byte) error {
 		if err := json.Unmarshal(data, &m); err != nil {
 			return fmt.Errorf("menu: %w", err)
 		}
-		r.menu = m.Menu
+		r.setMenu(m.Menu)
+	case protocol.KindImage:
+		return r.takeImage(data)
 	case protocol.KindOpen:
 		var m protocol.OpenMsg
 		if err := json.Unmarshal(data, &m); err != nil {

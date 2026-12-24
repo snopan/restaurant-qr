@@ -3,7 +3,8 @@
 // It serves two handlers on two listeners: POSHandler, for the WebSocket the
 // POS opens over the tailnet, and PublicHandler, for customers. The relay
 // never connects to the POS, and it keeps nothing on disk: the POS sends its
-// menu, tables and pending orders every time it connects.
+// menu, tables and pending orders every time it connects, and the dish
+// photos the relay asks for.
 package relay
 
 import (
@@ -82,6 +83,10 @@ type Relay struct {
 	tables map[string]bool
 	open   bool
 	orders map[string]*order
+	// images are the dish photos the menu names that the POS has sent, by
+	// name; asked are those asked for and not sent yet.
+	images map[string][]byte
+	asked  map[string]bool
 
 	tableLimit *limiter
 	ipLimit    *limiter
@@ -107,6 +112,8 @@ func New(opts Options) *Relay {
 		opts:       opts,
 		now:        time.Now,
 		orders:     map[string]*order{},
+		images:     map[string][]byte{},
+		asked:      map[string]bool{},
 		tableLimit: newLimiter(l.TableOrders, l.Window.D()),
 		ipLimit:    newLimiter(l.IPOrders, l.Window.D()),
 	}
