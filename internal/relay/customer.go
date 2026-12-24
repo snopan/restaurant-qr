@@ -181,7 +181,7 @@ func (r *Relay) accept(table string, body placeBody, ip string) (*order, int, ap
 		MenuVersion: r.menu.Version, At: now,
 	}
 	for _, l := range lines {
-		submit.Lines = append(submit.Lines, protocol.Line{ItemID: l.ItemID, Qty: l.Qty})
+		submit.Lines = append(submit.Lines, protocol.Line{ItemID: l.ItemID, Options: picks(l.Options), Qty: l.Qty})
 	}
 	o := &order{
 		submit: submit, lines: lines, total: total,
@@ -194,8 +194,8 @@ func (r *Relay) accept(table string, body placeBody, ip string) (*order, int, ap
 	return o, 0, apiError{}
 }
 
-// price checks the lines against the menu, adding up repeats of a dish;
-// the caller holds the lock.
+// price checks the lines against the menu, adding up repeats of a dish
+// with the same choices; the caller holds the lock.
 func (r *Relay) price(in []protocol.Line) ([]protocol.OrderLine, int, int, apiError) {
 	l := r.opts.Limits
 	var lines []protocol.OrderLine
@@ -212,17 +212,28 @@ func (r *Relay) price(in []protocol.Line) ([]protocol.OrderLine, int, int, apiEr
 		if line.Qty <= 0 {
 			return nil, 0, http.StatusBadRequest, apiError{Code: "bad-request", Item: item.ID, Message: "quantity must be at least 1"}
 		}
-		i, seen := at[item.ID]
+		// A cart saved before the dish's options changed gets this, so the
+		// page can ask again.
+		chosen, err := r.menu.Resolve(item, line.Options)
+		if err != nil {
+			return nil, 0, http.StatusConflict, apiError{Code: "bad-options", Item: item.ID, Message: err.Error()}
+		}
+		unit := item.Price
+		for _, c := range chosen {
+			unit += c.Price
+		}
+		k := lineKey(item.ID, chosen)
+		i, seen := at[k]
 		if !seen {
 			i = len(lines)
-			at[item.ID] = i
-			lines = append(lines, protocol.OrderLine{ItemID: item.ID, Name: item.Name, NameEn: item.NameEn, Price: item.Price})
+			at[k] = i
+			lines = append(lines, protocol.OrderLine{ItemID: item.ID, Name: item.Name, NameEn: item.NameEn, Options: chosen, Price: unit})
 		}
 		lines[i].Qty += line.Qty
 		if lines[i].Qty > l.MaxQty {
 			return nil, 0, http.StatusBadRequest, apiError{Code: "too-large", Item: item.ID, Message: fmt.Sprintf("at most %d of one dish", l.MaxQty)}
 		}
-		total += item.Price * line.Qty
+		total += unit * line.Qty
 	}
 	switch {
 	case len(lines) == 0:
@@ -233,6 +244,24 @@ func (r *Relay) price(in []protocol.Line) ([]protocol.OrderLine, int, int, apiEr
 		return nil, 0, http.StatusBadRequest, apiError{Code: "too-large", Message: "order is over " + money(l.MaxTotal)}
 	}
 	return lines, total, 0, apiError{}
+}
+
+func picks(chosen []protocol.Chosen) []protocol.Picked {
+	var out []protocol.Picked
+	for _, c := range chosen {
+		out = append(out, protocol.Picked{Group: c.Group, Name: c.Name})
+	}
+	return out
+}
+
+// lineKey tells lines apart by dish and choices; Resolve gives the choices
+// in a fixed order.
+func lineKey(itemID string, chosen []protocol.Chosen) string {
+	k := itemID
+	for _, c := range chosen {
+		k += "\x1e" + c.Group + "\x1f" + c.Name
+	}
+	return k
 }
 
 func (r *Relay) getOrder(w http.ResponseWriter, req *http.Request) {

@@ -22,12 +22,14 @@ package protocol
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"time"
 )
 
 // Version is bumped on any change one side cannot read. The relay closes the
 // connection when the hello names another version.
-const Version = 1
+const Version = 2
 
 // Path is where the relay accepts the POS's WebSocket.
 const Path = "/pos"
@@ -53,6 +55,43 @@ const (
 type Menu struct {
 	Version    string     `json:"version"`
 	Categories []Category `json:"categories"`
+	// Options are the option groups items may offer (see Item.Options).
+	Options []OptionGroup `json:"options,omitempty"`
+}
+
+// OptionGroup is a choice that comes with some dishes, e.g. 粉麵 (pick one of
+// 米線 or 麵) or 加料 (add any of egg, sausage). Required asks for at least
+// one choice; Multiple allows more than one.
+type OptionGroup struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	NameEn   string   `json:"nameEn,omitempty"`
+	Required bool     `json:"required,omitempty"`
+	Multiple bool     `json:"multiple,omitempty"`
+	Choices  []Choice `json:"choices"`
+}
+
+// Choice is one answer to an option group. Price, in cents, is added to the
+// dish's.
+type Choice struct {
+	Name   string `json:"name"`
+	NameEn string `json:"nameEn,omitempty"`
+	Price  int    `json:"price,omitempty"`
+}
+
+// Picked names a choice made for a dish by its group's id and its name.
+type Picked struct {
+	Group string `json:"group"`
+	Name  string `json:"name"`
+}
+
+// Chosen is a choice made for a dish, with the names and price it was
+// ordered at.
+type Chosen struct {
+	Group  string `json:"group"`
+	Name   string `json:"name"`
+	NameEn string `json:"nameEn,omitempty"`
+	Price  int    `json:"price"`
 }
 
 type Category struct {
@@ -72,6 +111,64 @@ type Item struct {
 	// (its Content-Security-Policy), so use a path such as
 	// "/images/har-gow.jpg" served from web/.
 	Image string `json:"image,omitempty"`
+	// Options are the ids of the menu's option groups the dish offers, in
+	// the order they are asked.
+	Options []string `json:"options,omitempty"`
+}
+
+// Group returns the option group with the given id.
+func (m Menu) Group(id string) (OptionGroup, bool) {
+	for _, g := range m.Options {
+		if g.ID == id {
+			return g, true
+		}
+	}
+	return OptionGroup{}, false
+}
+
+// Resolve checks the choices picked for item against its option groups and
+// returns them with their names and prices, in the order the item asks its
+// groups and each group lists its choices. It mirrors menu.Menu.Resolve in
+// the POS.
+func (m Menu) Resolve(item Item, picked []Picked) ([]Chosen, error) {
+	for _, p := range picked {
+		if !slices.Contains(item.Options, p.Group) {
+			return nil, fmt.Errorf("%s has no option %s", item.ID, p.Group)
+		}
+	}
+	var out []Chosen
+	for _, id := range item.Options {
+		g, ok := m.Group(id)
+		if !ok {
+			return nil, fmt.Errorf("option %s is not on the menu", id)
+		}
+		var names []string
+		for _, p := range picked {
+			if p.Group == id {
+				names = append(names, p.Name)
+			}
+		}
+		switch {
+		case g.Required && len(names) == 0:
+			return nil, fmt.Errorf("%s: choose %s", item.ID, id)
+		case !g.Multiple && len(names) > 1:
+			return nil, fmt.Errorf("%s: choose one %s only", item.ID, id)
+		}
+		for i, name := range names {
+			if slices.Contains(names[:i], name) {
+				return nil, fmt.Errorf("%s: %s is chosen twice", item.ID, name)
+			}
+			if !slices.ContainsFunc(g.Choices, func(c Choice) bool { return c.Name == name }) {
+				return nil, fmt.Errorf("%s: %s has no %s", item.ID, id, name)
+			}
+		}
+		for _, c := range g.Choices {
+			if slices.Contains(names, c.Name) {
+				out = append(out, Chosen{Group: g.ID, Name: c.Name, NameEn: c.NameEn, Price: c.Price})
+			}
+		}
+	}
+	return out, nil
 }
 
 // Find returns the item with the given id.
@@ -86,10 +183,11 @@ func (m Menu) Find(id string) (Item, bool) {
 	return Item{}, false
 }
 
-// Line is one dish and how many of it.
+// Line is one dish, the choices made for it, and how many of it.
 type Line struct {
-	ItemID string `json:"itemId"`
-	Qty    int    `json:"qty"`
+	ItemID  string   `json:"itemId"`
+	Options []Picked `json:"options,omitempty"`
+	Qty     int      `json:"qty"`
 }
 
 // Status is where a QR order is, as the POS reports it.
@@ -138,14 +236,16 @@ type OrderState struct {
 	Reason string      `json:"reason,omitempty"`
 }
 
-// OrderLine is a dish on an order, with the name and price it was ordered
-// at.
+// OrderLine is a dish on an order, with the name, options and price it was
+// ordered at; Price includes the options'. The same dish with other options
+// is another line.
 type OrderLine struct {
-	ItemID string `json:"itemId"`
-	Name   string `json:"name"`
-	NameEn string `json:"nameEn,omitempty"`
-	Price  int    `json:"price"`
-	Qty    int    `json:"qty"`
+	ItemID  string   `json:"itemId"`
+	Name    string   `json:"name"`
+	NameEn  string   `json:"nameEn,omitempty"`
+	Options []Chosen `json:"options,omitempty"`
+	Price   int      `json:"price"`
+	Qty     int      `json:"qty"`
 }
 
 // Hello is the POS's first message after connecting: everything the relay

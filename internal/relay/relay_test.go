@@ -386,3 +386,39 @@ func TestCORS(t *testing.T) {
 		}
 	}
 }
+
+func TestPriceWithOptions(t *testing.T) {
+	m := protocol.Menu{
+		Categories: []protocol.Category{{Name: "麵", Items: []protocol.Item{
+			{ID: "soup", Name: "湯麵", Price: 15_80, Options: []string{"noodle", "extras"}},
+		}}},
+		Options: []protocol.OptionGroup{
+			{ID: "noodle", Name: "粉麵", Required: true, Choices: []protocol.Choice{{Name: "米線"}, {Name: "麵"}}},
+			{ID: "extras", Name: "加料", Multiple: true, Choices: []protocol.Choice{{Name: "加蛋", Price: 2_00}}},
+		},
+	}
+	r := &Relay{opts: Options{Limits: DefaultLimits()}, menu: m}
+	vermicelli := protocol.Picked{Group: "noodle", Name: "米線"}
+	egg := protocol.Picked{Group: "extras", Name: "加蛋"}
+	lines, total, status, _ := r.price([]protocol.Line{
+		{ItemID: "soup", Options: []protocol.Picked{vermicelli}, Qty: 1},
+		{ItemID: "soup", Options: []protocol.Picked{egg, vermicelli}, Qty: 2},
+		{ItemID: "soup", Options: []protocol.Picked{vermicelli}, Qty: 1},
+	})
+	if status != 0 || total != 2*15_80+2*17_80 || len(lines) != 2 {
+		t.Fatalf("price = %+v, %d, %d", lines, total, status)
+	}
+	if lines[0].Qty != 2 || lines[0].Price != 15_80 || lines[1].Qty != 2 || lines[1].Price != 17_80 || len(lines[1].Options) != 2 {
+		t.Fatalf("lines = %+v", lines)
+	}
+	for name, picked := range map[string][]protocol.Picked{
+		"none":           nil,
+		"two noodles":    {vermicelli, {Group: "noodle", Name: "麵"}},
+		"unknown choice": {{Group: "noodle", Name: "河粉"}},
+	} {
+		_, _, status, ae := r.price([]protocol.Line{{ItemID: "soup", Options: picked, Qty: 1}})
+		if status != 409 || ae.Code != "bad-options" {
+			t.Errorf("%s: %d %+v, want 409 bad-options", name, status, ae)
+		}
+	}
+}
