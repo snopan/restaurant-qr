@@ -472,7 +472,11 @@ func (r *Relay) settleLoop(o *order) {
 			attempt = 0
 			continue
 		}
-		if attempt >= len(retryDelays) {
+		delays := retryDelays
+		if r.opts.SettleRetries != nil {
+			delays = r.opts.SettleRetries
+		}
+		if attempt >= len(delays) {
 			t.settlingNow = false
 			r.alertUnsettled(o, want, err)
 			r.mu.Unlock()
@@ -481,7 +485,7 @@ func (r *Relay) settleLoop(o *order) {
 		}
 		r.mu.Unlock()
 		log.Printf("takeaway: %s payment %s: %s: %v (retrying)", id, intent, want, err)
-		time.Sleep(retryDelays[attempt])
+		time.Sleep(delays[attempt])
 		attempt++
 	}
 }

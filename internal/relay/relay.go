@@ -77,6 +77,12 @@ type Options struct {
 	StripeWebhookSecret  string
 	// Alerts go to staff's phones; nil sends none.
 	Alerts *ntfy.Notifier
+
+	// For tests (see package relaytest), left zero in production: Now is
+	// the clock, and SettleRetries the pauses between tries to charge or
+	// release a payment.
+	Now           func() time.Time
+	SettleRetries []time.Duration
 }
 
 // Reasons the relay gives on its own, alongside protocol.Reason*.
@@ -140,10 +146,14 @@ type order struct {
 
 func New(opts Options) *Relay {
 	l := opts.Limits
+	now := time.Now
+	if opts.Now != nil {
+		now = opts.Now
+	}
 	return &Relay{
 		opts:       opts,
-		now:        time.Now,
-		posGone:    time.Now(),
+		now:        now,
+		posGone:    now(),
 		orders:     map[string]*order{},
 		images:     map[string][]byte{},
 		asked:      map[string]bool{},
