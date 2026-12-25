@@ -44,6 +44,8 @@ func (r *Relay) PublicHandler() http.Handler {
 	mux.HandleFunc("GET "+Base+"/api/takeaway", r.getTakeaway)
 	mux.HandleFunc("POST "+Base+"/api/takeaway/orders", r.placeTakeaway)
 	mux.HandleFunc("POST "+Base+"/stripe/webhook", r.stripeWebhook)
+	mux.HandleFunc("GET "+Base+"/api/health", r.getHealth)
+	mux.HandleFunc("GET "+Base+"/api/health/relay", r.getRelayHealth)
 	// The browser's preflight for the POST, whose JSON body needs one.
 	mux.HandleFunc("OPTIONS "+Base+"/api/", func(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusNoContent)

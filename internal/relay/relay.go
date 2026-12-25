@@ -99,11 +99,13 @@ type Relay struct {
 	opts Options
 	now  func() time.Time
 
-	mu     sync.Mutex
-	pos    *posConn // nil while the POS is disconnected
-	menu   protocol.Menu
-	tables map[string]bool
-	open   bool
+	mu  sync.Mutex
+	pos *posConn // nil while the POS is disconnected
+	// posGone is when the POS went away, or the relay started.
+	posGone time.Time
+	menu    protocol.Menu
+	tables  map[string]bool
+	open    bool
 	// takeaway is the takeaway menu and whether it is open, as the POS
 	// last said.
 	takeaway protocol.Takeaway
@@ -138,6 +140,7 @@ func New(opts Options) *Relay {
 	return &Relay{
 		opts:       opts,
 		now:        time.Now,
+		posGone:    time.Now(),
 		orders:     map[string]*order{},
 		images:     map[string][]byte{},
 		asked:      map[string]bool{},

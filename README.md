@@ -154,6 +154,29 @@ Then on the POS side (`../pos`):
 The cashier's table screen then shows "扫码点餐中 QR on", with a button to
 pause QR ordering.
 
+### Monitoring
+
+Two public endpoints are for an uptime monitor such as
+[UptimeRobot](https://uptimerobot.com) (free, checks every 5 minutes, alerts
+by email or its app):
+
+| | |
+|---|---|
+| `GET /order/api/health` | `200` while customers can order and every takeaway payment is settled; `503` if the POS has been away for over 90 s, or a charge or refund is still not done after retrying (`UNSETTLED` in the log). The body says which: `{"pos": "offline", "posAwayFor": "12m0s", "unsettled": 0}` |
+| `GET /order/api/health/relay` | `200` whenever the relay is up |
+
+In UptimeRobot add two **HTTP(s)** monitors:
+
+1. `https://api.firsttaste.com.au/order/api/health/relay`, around the clock:
+   the relay or its proxy is down.
+2. `https://api.firsttaste.com.au/order/api/health`, which also fails while
+   the POS PC is off. Pause it outside opening hours (a maintenance window),
+   or it alerts every night.
+
+In the Stripe dashboard, **Developers → Webhooks → the endpoint**, make sure
+failure emails go to someone who reads them: Stripe emails when the webhook
+keeps failing.
+
 ### Security
 
 - `pos.listen` must be the **tailnet address**, never `:7443`.

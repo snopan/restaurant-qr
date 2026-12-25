@@ -199,7 +199,7 @@ func (r *Relay) detach(pc *posConn) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.pos == pc {
-		r.pos = nil
+		r.pos, r.posGone = nil, r.now()
 	}
 }
 
@@ -298,7 +298,7 @@ func (r *Relay) sendToPOS(msg any) bool {
 	default:
 		log.Printf("pos: send queue full, dropping the connection")
 		r.pos.cancel()
-		r.pos = nil
+		r.pos, r.posGone = nil, r.now()
 	}
 	return true
 }
