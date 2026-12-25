@@ -64,8 +64,8 @@ func (r *Relay) servePOS(w http.ResponseWriter, req *http.Request) {
 	pc := &posConn{send: make(chan []byte, sendBuffer), cancel: cancel}
 	resend := r.attach(pc, hello)
 	defer r.detach(pc)
-	log.Printf("pos: connected from %s: %d tables, open %v, %d orders, resending %d",
-		req.RemoteAddr, len(hello.Tables), hello.Open, len(hello.Orders), len(resend))
+	log.Printf("pos: connected from %s, protocol %d: %d tables, open %v, %d orders, resending %d",
+		req.RemoteAddr, hello.Protocol, len(hello.Tables), hello.Open, len(hello.Orders), len(resend))
 
 	go func() {
 		defer cancel()
@@ -132,8 +132,8 @@ func readHello(ctx context.Context, conn *websocket.Conn) (protocol.Hello, error
 	if err := json.Unmarshal(data, &hello); err != nil || hello.Kind != protocol.KindHello {
 		return hello, errors.New("first message must be hello")
 	}
-	if hello.Protocol != protocol.Version {
-		return hello, fmt.Errorf("protocol %d, relay speaks %d", hello.Protocol, protocol.Version)
+	if !protocol.Speaks(hello.Protocol) {
+		return hello, fmt.Errorf("protocol %d, relay speaks %d to %d", hello.Protocol, protocol.MinVersion, protocol.Version)
 	}
 	return hello, nil
 }

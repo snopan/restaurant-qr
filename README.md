@@ -20,7 +20,10 @@ phone ──HTTPS──▶ proxy ──▶ relay (public listener: the API)
 
 The message types are in [`protocol`](protocol/protocol.go), which the POS
 imports (its `go.mod` points at this folder with `replace ../qr`). Bump
-`protocol.Version` on any change the other side cannot read.
+`protocol.Version` on any change the other side cannot read, and keep
+`protocol.MinVersion` at the version the POS still speaks until it is
+updated: the relay deploys on every push but the POS is installed by hand,
+so the relay must read both for a while (see the comment on `Version`).
 
 The customer pages are not in this repo: they are in `qr-frontend`, plain
 HTML, CSS and JavaScript served by GitHub Pages at

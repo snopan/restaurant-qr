@@ -41,9 +41,24 @@ import (
 	"time"
 )
 
-// Version is bumped on any change one side cannot read. The relay closes the
-// connection when the hello names another version.
-const Version = 4
+// Version is bumped on any change one side cannot read. The relay takes a
+// POS speaking MinVersion up to Version and closes the connection on any
+// other.
+//
+// The relay deploys on every push, while the POS is installed by hand on
+// the restaurant's PC, so they are updated minutes or days apart. To change
+// the protocol without an outage: make the relay read both the old and the
+// new form, bump Version and keep MinVersion at the old one; deploy the
+// relay; then install the POS. Once the POS is updated, MinVersion can go up
+// and the old form's code can go.
+const (
+	Version    = 4
+	MinVersion = 4
+)
+
+// Speaks reports whether a relay of this Version can talk to a POS that
+// says it speaks pos.
+func Speaks(pos int) bool { return pos >= MinVersion && pos <= Version }
 
 // Path is where the relay accepts the POS's WebSocket.
 const Path = "/pos"

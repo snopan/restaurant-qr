@@ -241,17 +241,35 @@ func TestPOSAuth(t *testing.T) {
 		}
 	}
 
+	for _, version := range []int{protocol.MinVersion - 1, protocol.Version + 1} {
+		conn, _, err := e.dial(secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.CloseNow()
+		data, _ := json.Marshal(protocol.Hello{Kind: protocol.KindHello, Protocol: version})
+		conn.Write(context.Background(), websocket.MessageText, data)
+		_, _, err = conn.Read(context.Background())
+		if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+			t.Errorf("protocol %d: %v", version, err)
+		}
+	}
+}
+
+// A POS still on the oldest protocol the relay reads is taken, so the
+// relay can be deployed before the POS is updated.
+func TestOldestProtocolIsTaken(t *testing.T) {
+	e := newEnv(t, nil)
 	conn, _, err := e.dial(secret)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.CloseNow()
-	data, _ := json.Marshal(protocol.Hello{Kind: protocol.KindHello, Protocol: protocol.Version + 1})
+	hello := defaultHello()
+	hello.Kind, hello.Protocol = protocol.KindHello, protocol.MinVersion
+	data, _ := json.Marshal(hello)
 	conn.Write(context.Background(), websocket.MessageText, data)
-	_, _, err = conn.Read(context.Background())
-	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-		t.Errorf("wrong protocol version: %v", err)
-	}
+	e.waitFor(func() bool { e.relay.mu.Lock(); defer e.relay.mu.Unlock(); return e.relay.pos != nil })
 }
 
 func TestResendAfterReconnect(t *testing.T) {
