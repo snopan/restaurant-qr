@@ -301,7 +301,9 @@ type OrderLine struct {
 }
 
 // Hello is the POS's first message after connecting: everything the relay
-// needs, so it holds no state of its own across reconnects.
+// needs, so it holds no state of its own across reconnects. The POS sends it
+// again every few minutes on an open connection, and the relay takes it the
+// same way, so an update lost on the way is put right.
 type Hello struct {
 	Kind     string `json:"kind"` // KindHello
 	Protocol int    `json:"protocol"`

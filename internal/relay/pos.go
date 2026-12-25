@@ -149,6 +149,19 @@ func (r *Relay) attach(pc *posConn, hello protocol.Hello) [][]byte {
 	r.pos = pc
 	// A new connection has not been asked for anything yet.
 	r.asked = map[string]bool{}
+	var resend [][]byte
+	for _, s := range r.takeHello(hello) {
+		data, _ := json.Marshal(s)
+		resend = append(resend, data)
+	}
+	return resend
+}
+
+// takeHello takes the POS's whole state from a hello, and returns the
+// submits it has not answered yet; the caller holds the lock. The POS
+// sends a hello as the first message of each connection and again every
+// few minutes (see the POS's qrlink), so anything lost on the way is put right.
+func (r *Relay) takeHello(hello protocol.Hello) []protocol.Submit {
 	r.setMenu(hello.Menu)
 	r.open = hello.Open
 	r.takeaway = hello.Takeaway
@@ -159,14 +172,27 @@ func (r *Relay) attach(pc *posConn, hello protocol.Hello) [][]byte {
 	for _, st := range hello.Orders {
 		r.learn(st)
 	}
-	var resend [][]byte
+	var resend []protocol.Submit
 	for _, o := range r.orders {
 		if o.state.Status == "" && (o.takeaway == nil || o.takeaway.authorized) {
-			data, _ := json.Marshal(o.submit)
-			resend = append(resend, data)
+			resend = append(resend, o.submit)
 		}
 	}
 	return resend
+}
+
+// resync takes a hello sent on an open connection; the caller holds the
+// lock. A submit the POS has not answered is sent again: the POS answers a
+// repeated one with the order's current state.
+func (r *Relay) resync(data []byte) error {
+	var hello protocol.Hello
+	if err := json.Unmarshal(data, &hello); err != nil {
+		return fmt.Errorf("hello: %w", err)
+	}
+	for _, s := range r.takeHello(hello) {
+		r.sendToPOS(s)
+	}
+	return nil
 }
 
 func (r *Relay) detach(pc *posConn) {
@@ -186,6 +212,8 @@ func (r *Relay) handle(data []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch kind {
+	case protocol.KindHello:
+		return r.resync(data)
 	case protocol.KindMenu:
 		var m protocol.MenuMsg
 		if err := json.Unmarshal(data, &m); err != nil {

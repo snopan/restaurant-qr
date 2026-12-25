@@ -274,6 +274,32 @@ func TestResendAfterReconnect(t *testing.T) {
 	e.waitFor(func() bool { e.get("/api/orders/"+id1, &v); return v.Status == "pending" })
 }
 
+// A hello on an open connection is a resync: the relay takes the POS's
+// state from it and sends again what the POS has not answered.
+const id2 = "55555555-5555-4555-8555-555555555555"
+
+func TestHelloOnOpenConnectionResyncs(t *testing.T) {
+	e := newEnv(t, func(l *Limits) { l.AckWait = Duration(50 * time.Millisecond) })
+	pos := e.connect(defaultHello())
+	var v orderView
+	e.place(e.order(id1, "A1", protocol.Line{ItemID: "rice", Qty: 1}), &v)
+	pos.readSubmit() // and the answer is lost
+
+	hello := defaultHello()
+	hello.Kind, hello.Protocol = protocol.KindHello, protocol.Version
+	hello.Open = false
+	hello.Orders = []protocol.OrderState{{ID: id2, TableID: "A2", Status: protocol.StatusPending, Code: "Q7"}}
+	pos.send(hello)
+
+	if s := pos.readSubmit(); s.ID != id1 {
+		t.Fatalf("resent %+v, want %s", s, id1)
+	}
+	e.waitFor(func() bool { e.relay.mu.Lock(); defer e.relay.mu.Unlock(); return !e.relay.open })
+	if code := e.get("/api/orders/"+id2, &v); code != 200 || v.Code != "Q7" {
+		t.Fatalf("order from the resync: %d %+v", code, v)
+	}
+}
+
 func TestHelloRestoresOrders(t *testing.T) {
 	e := newEnv(t, nil)
 	hello := defaultHello()
