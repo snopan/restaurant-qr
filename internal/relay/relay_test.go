@@ -400,7 +400,7 @@ func TestPriceWithOptions(t *testing.T) {
 	r := &Relay{opts: Options{Limits: DefaultLimits()}, menu: m}
 	vermicelli := protocol.Picked{Group: "noodle", Name: "米線"}
 	egg := protocol.Picked{Group: "extras", Name: "加蛋"}
-	lines, total, status, _ := r.price([]protocol.Line{
+	lines, total, status, _ := r.price(m, []protocol.Line{
 		{ItemID: "soup", Options: []protocol.Picked{vermicelli}, Qty: 1},
 		{ItemID: "soup", Options: []protocol.Picked{egg, vermicelli}, Qty: 2},
 		{ItemID: "soup", Options: []protocol.Picked{vermicelli}, Qty: 1},
@@ -416,7 +416,7 @@ func TestPriceWithOptions(t *testing.T) {
 		"two noodles":    {vermicelli, {Group: "noodle", Name: "麵"}},
 		"unknown choice": {{Group: "noodle", Name: "河粉"}},
 	} {
-		_, _, status, ae := r.price([]protocol.Line{{ItemID: "soup", Options: picked, Qty: 1}})
+		_, _, status, ae := r.price(m, []protocol.Line{{ItemID: "soup", Options: picked, Qty: 1}})
 		if status != 409 || ae.Code != "bad-options" {
 			t.Errorf("%s: %d %+v, want 409 bad-options", name, status, ae)
 		}

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/snopan/qr/internal/stripe"
 	"github.com/snopan/qr/internal/tables"
 	"github.com/snopan/qr/protocol"
 )
@@ -38,6 +39,9 @@ type Limits struct {
 	// MaxPending how long a pending one is remembered.
 	Keep       Duration `json:"keep"`
 	MaxPending Duration `json:"maxPending"`
+	// PayWait is how long a takeaway order waits for the customer to pay
+	// before it is forgotten.
+	PayWait Duration `json:"payWait"`
 }
 
 func DefaultLimits() Limits {
@@ -46,6 +50,7 @@ func DefaultLimits() Limits {
 		TableOrders: 6, IPOrders: 10, Window: Duration(10 * time.Minute),
 		AckWait: Duration(5 * time.Second), SendTimeout: Duration(2 * time.Minute),
 		Keep: Duration(6 * time.Hour), MaxPending: Duration(12 * time.Hour),
+		PayWait: Duration(30 * time.Minute),
 	}
 }
 
@@ -61,17 +66,33 @@ type Options struct {
 	// AllowOrigins are the origins the customer page is served from, e.g.
 	// "https://firsttaste.com.au", which may read the API's answers.
 	AllowOrigins []string
+	// Takeaway orders are paid online with Stripe. Without Stripe the
+	// takeaway page says takeaway is unavailable.
+	Stripe *stripe.Client
+	// StripePublishableKey (pk_…) is what the page pays with, and
+	// StripeWebhookSecret (whsec_…) signs Stripe's calls to the webhook.
+	StripePublishableKey string
+	StripeWebhookSecret  string
 }
 
 // Reasons the relay gives on its own, alongside protocol.Reason*.
 const (
 	reasonOffline     = "offline"     // the POS is not connected
 	reasonUnreachable = "unreachable" // the POS never answered the order
+	// reasonNoPayments: the relay has no Stripe keys.
+	reasonNoPayments = "no-payments"
+	// reasonPaymentCancelled: the payment was cancelled before the POS
+	// took the order.
+	reasonPaymentCancelled = "payment-cancelled"
 )
 
 // statusSending is shown while the POS has not answered yet; it is the
-// zero protocol.Status inside the relay.
-const statusSending = "sending"
+// zero protocol.Status inside the relay. A takeaway order not paid yet is
+// statusAwaitingPayment instead.
+const (
+	statusSending         = "sending"
+	statusAwaitingPayment = "awaiting-payment"
+)
 
 type Relay struct {
 	opts Options
@@ -82,7 +103,10 @@ type Relay struct {
 	menu   protocol.Menu
 	tables map[string]bool
 	open   bool
-	orders map[string]*order
+	// takeaway is the takeaway menu and whether it is open, as the POS
+	// last said.
+	takeaway protocol.Takeaway
+	orders   map[string]*order
 	// images are the dish photos the menu names that the POS has sent, by
 	// name; asked are those asked for and not sent yet.
 	images map[string][]byte
@@ -104,6 +128,8 @@ type order struct {
 	// changed is closed and replaced whenever state changes, waking
 	// requests waiting on it.
 	changed chan struct{}
+	// takeaway is set on takeaway orders.
+	takeaway *takeawayOrder
 }
 
 func New(opts Options) *Relay {
@@ -123,6 +149,12 @@ func New(opts Options) *Relay {
 // lock.
 func (r *Relay) setState(o *order, st protocol.OrderState) {
 	o.state = st
+	r.touch(o)
+	r.settle(o)
+}
+
+// touch wakes requests waiting on o; the caller holds the lock.
+func (r *Relay) touch(o *order) {
 	o.updated = r.now()
 	close(o.changed)
 	o.changed = make(chan struct{})
@@ -136,14 +168,20 @@ func (r *Relay) Sweep() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for id, o := range r.orders {
+		t := o.takeaway
 		switch {
-		case o.state.Status == "" && now.Sub(o.submitted) > l.SendTimeout.D():
-			r.setState(o, protocol.OrderState{
-				ID: id, TableID: o.submit.TableID, Status: protocol.StatusRejected, Reason: reasonUnreachable,
-			})
+		case t != nil && !t.authorized && o.state.Status == "" && now.Sub(o.submitted) > l.PayWait.D():
+			// Never paid: nothing is held on the card, but cancel the
+			// intent so a late payment cannot go through.
+			r.reject(o, reasonPaymentCancelled)
+		case t != nil && !t.authorized:
+		case o.state.Status == "" && now.Sub(o.sentAt()) > l.SendTimeout.D():
+			r.reject(o, reasonUnreachable)
 		case o.state.Status == protocol.StatusPending && now.Sub(o.submitted) > l.MaxPending.D():
 			delete(r.orders, id)
-		case o.state.Status != "" && o.state.Status.Final() && now.Sub(o.updated) > l.Keep.D():
+		case t != nil && !o.state.Final() && now.Sub(o.updated) > l.MaxPending.D():
+			delete(r.orders, id)
+		case o.state.Status != "" && o.state.Final() && now.Sub(o.updated) > l.Keep.D() && !r.settling(o):
 			delete(r.orders, id)
 		}
 	}

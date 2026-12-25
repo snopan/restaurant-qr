@@ -22,8 +22,10 @@ The message types are in [`protocol`](protocol/protocol.go), which the POS
 imports (its `go.mod` points at this folder with `replace ../qr`). Bump
 `protocol.Version` on any change the other side cannot read.
 
-The customer page is not in this repo: it is in `qr-frontend`, plain HTML,
-CSS and JavaScript served by GitHub Pages at `https://firsttaste.com.au/order/`.
+The customer pages are not in this repo: they are in `qr-frontend`, plain
+HTML, CSS and JavaScript served by GitHub Pages at
+`https://firsttaste.com.au/order/` (tables) and `/takeaway/` (takeaway, see
+[Takeaway](#takeaway)).
 It calls this relay's API at `https://api.firsttaste.com.au/order/api/…`
 cross-origin, so `public.allowOrigins` in `relay.json` must list the page's
 origin, or browsers refuse the answers.
@@ -41,6 +43,72 @@ counter and show `code`), `paid`, `dismissed`, `expired`, or `rejected`
 with a `reason`. Once the POS answers, `lines` and `total` are the POS's, so
 changes the cashier makes at the counter show on the customer's phone.
 Errors are `{"error": code, "message"}`.
+
+## Takeaway
+
+Takeaway orders come from `https://firsttaste.com.au/takeaway/` (also in
+`qr-frontend`). They need no table: the customer gives a name and phone
+number and pays on the phone with Apple Pay, Google Pay or a card, through
+Stripe. The relay creates the payment with manual capture, so paying only
+**holds** the money:
+
+1. `POST /order/api/takeaway/orders` prices the order from the POS's
+   takeaway menu and creates a Stripe PaymentIntent. The page pays it.
+2. Stripe calls the webhook once the money is held. The relay sends the
+   order to the POS, which checks it (open, prices unchanged, the amount
+   right), prints it in the kitchen and answers `paid` with a code (T1, T2…).
+3. Then the relay **captures** the payment. If the POS refuses it, or is
+   not connected for longer than `sendTimeout`, the relay **cancels** it and
+   the hold is let go. If the cashier cancels a paid order, it is
+   **refunded**.
+
+The relay still keeps nothing on disk: an order lost in a restart is
+rebuilt from its PaymentIntent's metadata when Stripe calls again (it
+answers 503 while the POS is away, so Stripe retries), or from the POS's
+hello. A payment nobody finishes is cancelled after `limits.payWait`
+(default 30 minutes).
+
+| | |
+|---|---|
+| `GET /order/api/takeaway` | `available` (or `reason`: `offline`, `closed`, `no-payments`), the takeaway menu and Stripe's publishable key |
+| `POST /order/api/takeaway/orders` | `{"id": "<uuid>", "lines": [...], "name", "phone"}`; answers the order with `status: "awaiting-payment"` and the `clientSecret` to pay with |
+| `GET /order/api/orders/{id}?wait=25&status=S` | as for table orders. `status` is the one the page last saw: if the order has moved on since, it answers at once |
+| `POST /order/stripe/webhook` | Stripe only, signed |
+
+Takeaway status: `awaiting-payment`, `sending` (held, the POS has not
+answered), `paid` (cooking), `ready`, `collected`, `dismissed` (cancelled
+and refunded), or `rejected` with a `reason` (the hold was let go).
+
+### Stripe
+
+1. In the Stripe dashboard, get the **secret key**, the **publishable key**,
+   and add a webhook endpoint
+   `https://api.firsttaste.com.au/order/stripe/webhook` for the events
+   `payment_intent.amount_capturable_updated` and `payment_intent.canceled`.
+   Its **signing secret** is the third key. A restricted key (`rk_…`) with
+   write access to PaymentIntents and Refunds works in place of the secret
+   key.
+2. Give the relay the keys, never in `relay.json` and never in git:
+   - On Coolify, as environment variables `STRIPE_SECRET_KEY`,
+     `STRIPE_PUBLISHABLE_KEY` and `STRIPE_WEBHOOK_SECRET`.
+   - On the Mac (launchd passes no environment), in a file next to
+     `relay.json` that only you can read, named in `relay.json` as
+     `"stripeFile": "stripe.env"`:
+
+     ```sh
+     touch stripe.env && chmod 600 stripe.env   # then add the three lines:
+     # STRIPE_SECRET_KEY=sk_live_…
+     # STRIPE_PUBLISHABLE_KEY=pk_live_…
+     # STRIPE_WEBHOOK_SECRET=whsec_…
+     ```
+
+   The log says `takeaway: Stripe payments on` at start. Test keys
+   (`sk_test_…`, `pk_test_…`) work the same way with Stripe's test cards.
+3. **Settings → Payment methods**: turn on cards, Apple Pay and Google Pay.
+   For Apple Pay, add the domain `firsttaste.com.au` under **Payment method
+   domains**; Apple Pay buttons only show on a registered domain.
+4. On the POS, takeaway starts off: the cashier turns it on from the
+   **外卖 Takeaway** screen.
 
 ## Set up
 

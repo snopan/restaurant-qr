@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/snopan/qr/internal/config"
 	"github.com/snopan/qr/internal/relay"
+	"github.com/snopan/qr/internal/stripe"
 )
 
 func main() {
@@ -43,10 +45,27 @@ func run(path string) error {
 	if len(cfg.Public.AllowOrigins) == 0 {
 		log.Printf("config: public.allowOrigins is empty: browsers will refuse the API's answers to the ordering page")
 	}
-	r := relay.New(relay.Options{
+	opts := relay.Options{
 		Secret: secret, Signer: signer, Limits: cfg.Limits,
 		ClientIPHeader: cfg.Public.ClientIPHeader, AllowOrigins: cfg.Public.AllowOrigins,
-	})
+	}
+	keys, ok, err := cfg.StripeKeys()
+	switch {
+	case err != nil:
+		return err
+	case ok:
+		opts.Stripe = stripe.New(keys.Secret)
+		opts.StripePublishableKey, opts.StripeWebhookSecret = keys.Publishable, keys.Webhook
+		mode := "TEST mode"
+		if strings.Contains(keys.Secret, "_live_") {
+			mode = "live"
+		}
+		log.Printf("takeaway: Stripe payments on, %s", mode)
+	default:
+		log.Printf("takeaway: off: set $%s, $%s and $%s, or name a file with them as stripeFile in the config, to take takeaway orders",
+			config.EnvStripeSecretKey, config.EnvStripePublishableKey, config.EnvStripeWebhookSecret)
+	}
+	r := relay.New(opts)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

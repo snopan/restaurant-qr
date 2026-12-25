@@ -5,3 +5,6 @@ relay.json
 /bin/
 /qrcodes/
 relay.log
+
+# Stripe keys for takeaway (see README)
+stripe.env

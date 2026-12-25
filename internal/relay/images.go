@@ -69,11 +69,10 @@ func (r *Relay) takeImage(data []byte) error {
 	return nil
 }
 
-// customerMenu is the menu for customers: a copy, without photos the relay
-// does not have yet, so the page never shows a broken one. The caller
-// holds the lock.
-func (r *Relay) customerMenu() protocol.Menu {
-	m := r.menu
+// customerMenu is m for customers: a copy, without photos the relay does
+// not have yet, so the page never shows a broken one. The caller holds the
+// lock. The takeaway menu names the same photos as the table menu.
+func (r *Relay) customerMenu(m protocol.Menu) protocol.Menu {
 	m.Categories = slices.Clone(m.Categories)
 	for i, c := range m.Categories {
 		c.Items = slices.Clone(c.Items)

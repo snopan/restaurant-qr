@@ -71,6 +71,10 @@ Cloudflare makes the DNS record itself.
   ```
   QR_POS_SECRET=<contents of pos.secret>
   QR_TABLE_KEY=<contents of table.key>
+  # Takeaway, optional: see "Stripe" in ../README.md
+  STRIPE_SECRET_KEY=sk_live_…
+  STRIPE_PUBLISHABLE_KEY=pk_live_…
+  STRIPE_WEBHOOK_SECRET=whsec_…
   ```
 
   Reuse the Mac's `pos.secret` and `table.key`, so the POS keeps its secret

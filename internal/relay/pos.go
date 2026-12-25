@@ -151,6 +151,7 @@ func (r *Relay) attach(pc *posConn, hello protocol.Hello) [][]byte {
 	r.asked = map[string]bool{}
 	r.setMenu(hello.Menu)
 	r.open = hello.Open
+	r.takeaway = hello.Takeaway
 	r.tables = map[string]bool{}
 	for _, t := range hello.Tables {
 		r.tables[t] = true
@@ -160,7 +161,7 @@ func (r *Relay) attach(pc *posConn, hello protocol.Hello) [][]byte {
 	}
 	var resend [][]byte
 	for _, o := range r.orders {
-		if o.state.Status == "" {
+		if o.state.Status == "" && (o.takeaway == nil || o.takeaway.authorized) {
 			data, _ := json.Marshal(o.submit)
 			resend = append(resend, data)
 		}
@@ -200,6 +201,15 @@ func (r *Relay) handle(data []byte) error {
 		}
 		r.open = m.Open
 		log.Printf("pos: QR ordering open %v", m.Open)
+	case protocol.KindTakeaway:
+		var m protocol.TakeawayMsg
+		if err := json.Unmarshal(data, &m); err != nil {
+			return fmt.Errorf("takeaway: %w", err)
+		}
+		if m.Takeaway.Open != r.takeaway.Open {
+			log.Printf("pos: takeaway open %v", m.Takeaway.Open)
+		}
+		r.takeaway = m.Takeaway
 	case protocol.KindOrder:
 		var m protocol.OrderMsg
 		if err := json.Unmarshal(data, &m); err != nil {
@@ -225,6 +235,11 @@ func (r *Relay) learn(st protocol.OrderState) {
 		o = &order{
 			submit:    protocol.Submit{ID: st.ID, TableID: st.TableID},
 			submitted: now, changed: make(chan struct{}),
+		}
+		if st.Takeaway {
+			// A relay that restarted hears of the order from the POS:
+			// the payment it names is what to charge or release.
+			o.takeaway = &takeawayOrder{intent: st.PaymentIntent, authorized: true}
 		}
 		r.orders[st.ID] = o
 	}

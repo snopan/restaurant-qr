@@ -19,6 +19,7 @@
     "ackWait": "5s",
     "sendTimeout": "2m",
     "keep": "6h",
-    "maxPending": "12h"
+    "maxPending": "12h",
+    "payWait": "30m"
   }
 }

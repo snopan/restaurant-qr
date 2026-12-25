@@ -5,7 +5,7 @@
 // The POS always dials out; the relay never connects to the POS. Every
 // message is a JSON object whose "kind" names its type.
 //
-//	POS → relay: hello (first, once), menu, open, order, image
+//	POS → relay: hello (first, once), menu, open, takeaway, order, image
 //	relay → POS: submit, image-want
 //
 // Dish photos: the menu names each dish's photo. The relay asks for the
@@ -18,6 +18,15 @@
 //	relay sends submit ──▶ POS answers order{status: pending, code} or order{status: rejected}
 //	cashier takes payment ──▶ POS sends order{status: paid}
 //	cashier dismisses it, or it times out ──▶ order{status: dismissed | expired}
+//
+// A takeaway order's life (ordered on the restaurant's website, paid online,
+// collected at the counter):
+//
+//	customer pays ──▶ Stripe holds the amount on the card ──▶ relay sends submit{takeaway}
+//	POS answers order{status: paid, code} ──▶ relay charges the card (capture)
+//	   or order{status: rejected}        ──▶ relay releases the hold
+//	cashier marks it ready, then collected ──▶ order{status: ready}, order{status: collected}
+//	cashier cancels it after it was paid ──▶ order{status: dismissed} ──▶ relay refunds it
 //
 // Submit is idempotent: the relay resends unanswered submits after a
 // reconnect, and the POS answers a submit it already has with that order's
@@ -34,7 +43,7 @@ import (
 
 // Version is bumped on any change one side cannot read. The relay closes the
 // connection when the hello names another version.
-const Version = 3
+const Version = 4
 
 // Path is where the relay accepts the POS's WebSocket.
 const Path = "/pos"
@@ -53,6 +62,8 @@ const (
 	KindOrder  = "order"
 	KindSubmit = "submit"
 	KindImage  = "image"
+	// KindTakeaway updates the takeaway menu and whether takeaway is open.
+	KindTakeaway = "takeaway"
 	// KindImageWant is "image-want".
 	KindImageWant = "image-want"
 )
@@ -215,10 +226,34 @@ const (
 	StatusExpired Status = "expired"
 	// StatusRejected: the POS refused it; Reason says why.
 	StatusRejected Status = "rejected"
+
+	// Takeaway orders are paid when the POS takes them, so they start at
+	// StatusPaid (sent to the kitchen) and then:
+	//
+	// StatusReady: cooked and waiting at the counter.
+	StatusReady Status = "ready"
+	// StatusCollected: the customer took it.
+	StatusCollected Status = "collected"
+	// StatusDismissed on a takeaway order means the cashier cancelled it
+	// after it was paid, and it is refunded.
 )
 
-// Final reports whether the order can no longer change.
+// Final reports whether a table's QR order can no longer change. For any
+// order, use OrderState.Final.
 func (s Status) Final() bool { return s != StatusPending }
+
+// Final reports whether the order can no longer change. A takeaway order
+// stays open until it is collected, cancelled or rejected.
+func (o OrderState) Final() bool {
+	if !o.Takeaway {
+		return o.Status.Final()
+	}
+	switch o.Status {
+	case StatusCollected, StatusDismissed, StatusRejected, StatusExpired:
+		return true
+	}
+	return false
+}
 
 // Reasons the POS gives with StatusRejected.
 const (
@@ -228,6 +263,8 @@ const (
 	ReasonUnknownItem  = "unknown-item"  // a dish is not on the menu
 	ReasonStaleMenu    = "stale-menu"    // priced from an old menu
 	ReasonInvalid      = "invalid"       // anything else wrong with it
+	// ReasonAmount: a takeaway payment is not for the order's total.
+	ReasonAmount = "amount"
 )
 
 // OrderState is the POS's view of one QR order.
@@ -244,6 +281,11 @@ type OrderState struct {
 	Total  int         `json:"total,omitempty"`
 	Lines  []OrderLine `json:"lines,omitempty"`
 	Reason string      `json:"reason,omitempty"`
+	// Takeaway is set on takeaway orders, which have no table, and
+	// PaymentIntent is their Stripe payment, so a relay that restarted can
+	// still charge, release or refund it.
+	Takeaway      bool   `json:"takeaway,omitempty"`
+	PaymentIntent string `json:"paymentIntent,omitempty"`
 }
 
 // OrderLine is a dish on an order, with the name, options and price it was
@@ -268,10 +310,27 @@ type Hello struct {
 	Tables []string `json:"tables"`
 	// Open is false while QR ordering is turned off at the POS.
 	Open bool `json:"open"`
-	// Orders are the QR orders still pending, and those that finished in
-	// the last few hours, so a restarted or reconnected relay has their
-	// current state even if an update was lost while disconnected.
+	// Orders are the QR and takeaway orders still open, and those that
+	// finished in the last few hours, so a restarted or reconnected relay
+	// has their current state even if an update was lost while
+	// disconnected.
 	Orders []OrderState `json:"orders"`
+	// Takeaway is what the takeaway page can order from.
+	Takeaway Takeaway `json:"takeaway"`
+}
+
+// Takeaway is whether takeaway orders are taken, and the menu at takeaway
+// prices. Its Version differs from the table menu's: it also changes when
+// the takeaway pricing rules do.
+type Takeaway struct {
+	Open bool `json:"open"`
+	Menu Menu `json:"menu"`
+}
+
+// TakeawayMsg replaces the takeaway menu and whether it is open.
+type TakeawayMsg struct {
+	Kind     string   `json:"kind"` // KindTakeaway
+	Takeaway Takeaway `json:"takeaway"`
 }
 
 // MenuMsg replaces the menu, e.g. after a dish is marked sold out.
@@ -317,6 +376,19 @@ type Submit struct {
 	MenuVersion string    `json:"menuVersion"`
 	Lines       []Line    `json:"lines"`
 	At          time.Time `json:"at"`
+	// Takeaway is set, and TableID empty, for a takeaway order. Its
+	// MenuVersion is the takeaway menu's.
+	Takeaway *TakeawayOrder `json:"takeaway,omitempty"`
+}
+
+// TakeawayOrder is who a takeaway order is for and how it was paid.
+// Amount, in cents, is what Stripe is holding on the card: the POS refuses
+// the order if it does not price it the same.
+type TakeawayOrder struct {
+	Name          string `json:"name"`
+	Phone         string `json:"phone"`
+	PaymentIntent string `json:"paymentIntent"`
+	Amount        int    `json:"amount"`
 }
 
 // KindOf reads a message's kind without decoding the rest.

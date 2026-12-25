@@ -30,12 +30,20 @@ const Base = "/order"
 //	GET  /order/api/orders/{id}       the order's state; ?wait=N waits up to N
 //	                                  seconds for it to change
 //	GET  /order/images/{name}         a dish photo the menu names
+//
+//	GET  /order/api/takeaway          whether takeaway is open, its menu, and the Stripe key
+//	POST /order/api/takeaway/orders   {"id", "lines", "name", "phone"}: answers the order
+//	                                  and the clientSecret to pay it with
+//	POST /order/stripe/webhook        Stripe's calls when a payment changes
 func (r *Relay) PublicHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+Base+"/api/table", r.getTable)
 	mux.HandleFunc("POST "+Base+"/api/orders", r.placeOrder)
 	mux.HandleFunc("GET "+Base+"/api/orders/{id}", r.getOrder)
 	mux.HandleFunc("GET "+Base+"/images/{name}", r.getImage)
+	mux.HandleFunc("GET "+Base+"/api/takeaway", r.getTakeaway)
+	mux.HandleFunc("POST "+Base+"/api/takeaway/orders", r.placeTakeaway)
+	mux.HandleFunc("POST "+Base+"/stripe/webhook", r.stripeWebhook)
 	// The browser's preflight for the POST, whose JSON body needs one.
 	mux.HandleFunc("OPTIONS "+Base+"/api/", func(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -100,7 +108,7 @@ func (r *Relay) getTable(w http.ResponseWriter, req *http.Request) {
 	if reason := r.unavailable(table); reason != "" {
 		view.Reason = reason
 	} else {
-		menu := r.customerMenu()
+		menu := r.customerMenu(r.menu)
 		view.Available, view.Menu = true, &menu
 	}
 	r.mu.Unlock()
@@ -169,7 +177,7 @@ func (r *Relay) accept(table string, body placeBody, ip string) (*order, int, ap
 	if reason := r.unavailable(table); reason != "" {
 		return nil, http.StatusServiceUnavailable, apiError{Code: "unavailable", Reason: reason, Message: "ordering is not available: " + reason}
 	}
-	lines, total, status, apiErr := r.price(body.Lines)
+	lines, total, status, apiErr := r.price(r.menu, body.Lines)
 	if status != 0 {
 		return nil, status, apiErr
 	}
@@ -196,15 +204,15 @@ func (r *Relay) accept(table string, body placeBody, ip string) (*order, int, ap
 	return o, 0, apiError{}
 }
 
-// price checks the lines against the menu, adding up repeats of a dish
-// with the same choices; the caller holds the lock.
-func (r *Relay) price(in []protocol.Line) ([]protocol.OrderLine, int, int, apiError) {
+// price checks the lines against menu, adding up repeats of a dish with
+// the same choices; the caller holds the lock.
+func (r *Relay) price(menu protocol.Menu, in []protocol.Line) ([]protocol.OrderLine, int, int, apiError) {
 	l := r.opts.Limits
 	var lines []protocol.OrderLine
 	at := map[string]int{}
 	total := 0
 	for _, line := range in {
-		item, ok := r.menu.Find(line.ItemID)
+		item, ok := menu.Find(line.ItemID)
 		if !ok {
 			return nil, 0, http.StatusConflict, apiError{Code: "unknown-item", Item: line.ItemID, Message: "not on the menu: " + line.ItemID}
 		}
@@ -216,7 +224,7 @@ func (r *Relay) price(in []protocol.Line) ([]protocol.OrderLine, int, int, apiEr
 		}
 		// A cart saved before the dish's options changed gets this, so the
 		// page can ask again.
-		chosen, err := r.menu.Resolve(item, line.Options)
+		chosen, err := menu.Resolve(item, line.Options)
 		if err != nil {
 			return nil, 0, http.StatusConflict, apiError{Code: "bad-options", Item: item.ID, Message: err.Error()}
 		}
@@ -274,7 +282,11 @@ func (r *Relay) getOrder(w http.ResponseWriter, req *http.Request) {
 		fail(w, http.StatusNotFound, apiError{Code: "not-found", Message: "no such order"})
 		return
 	}
-	if secs, err := strconv.Atoi(req.URL.Query().Get("wait")); err == nil && secs > 0 {
+	// status is what the page last saw: if the order has moved on since,
+	// it answers at once rather than waiting for the next change.
+	secs, err := strconv.Atoi(req.URL.Query().Get("wait"))
+	seen := req.URL.Query().Get("status")
+	if err == nil && secs > 0 && (seen == "" || seen == r.view(o).Status) {
 		r.wait(req.Context(), o, min(time.Duration(secs)*time.Second, maxWait))
 	}
 	writeJSON(w, r.view(o))
@@ -284,7 +296,7 @@ func (r *Relay) getOrder(w http.ResponseWriter, req *http.Request) {
 // answered only waits for its next change if it is still pending.
 func (r *Relay) wait(ctx context.Context, o *order, d time.Duration) {
 	r.mu.Lock()
-	changed, final := o.changed, o.state.Status != "" && o.state.Status.Final()
+	changed, final := o.changed, o.state.Status != "" && o.state.Final()
 	r.mu.Unlock()
 	if final {
 		return
@@ -310,6 +322,11 @@ type orderView struct {
 	Total       int                  `json:"total"`
 	Lines       []protocol.OrderLine `json:"lines"`
 	SubmittedAt time.Time            `json:"submittedAt"`
+	// Takeaway orders: who it is for, and, until it is paid, the secret
+	// the page pays it with.
+	Takeaway     bool   `json:"takeaway,omitempty"`
+	Name         string `json:"name,omitempty"`
+	ClientSecret string `json:"clientSecret,omitempty"`
 }
 
 func (r *Relay) view(o *order) orderView {
@@ -322,6 +339,12 @@ func (r *Relay) view(o *order) orderView {
 	}
 	if v.Status == "" {
 		v.Status = statusSending
+	}
+	if t := o.takeaway; t != nil {
+		v.Takeaway, v.Name = true, t.name
+		if !t.authorized && o.state.Status == "" {
+			v.Status, v.ClientSecret = statusAwaitingPayment, t.clientSecret
+		}
 	}
 	if len(o.state.Lines) > 0 {
 		v.Total, v.Lines = o.state.Total, append([]protocol.OrderLine{}, o.state.Lines...)
