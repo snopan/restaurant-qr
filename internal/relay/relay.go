@@ -8,6 +8,7 @@
 package relay
 
 import (
+	"log"
 	"sync"
 	"time"
 
@@ -169,6 +170,18 @@ func (r *Relay) Sweep() {
 	defer r.mu.Unlock()
 	for id, o := range r.orders {
 		t := o.takeaway
+		if r.unsettled(o) {
+			// The money does not match the order yet, most likely because
+			// Stripe was down for longer than settleLoop retries. Nothing
+			// else would try again, so try from here, and never forget the
+			// order until it is done: a hold not captured lapses and the
+			// food was free; a refund not made is the customer's money.
+			if !t.settlingNow {
+				log.Printf("takeaway: UNSETTLED %s payment %s is still not %s (order %s): retrying", o.submit.ID, t.intent, wantSettled(o.state), o.state.Status)
+				r.settle(o)
+			}
+			continue
+		}
 		switch {
 		case t != nil && !t.authorized && o.state.Status == "" && now.Sub(o.submitted) > l.PayWait.D():
 			// Never paid: nothing is held on the card, but cancel the

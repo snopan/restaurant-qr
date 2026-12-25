@@ -36,6 +36,8 @@ type fakeStripe struct {
 	intents map[string]*stripe.Intent
 	calls   []string // "capture pi_1", "cancel pi_1", "refund pi_1"
 	n       int
+	down    bool // capture, cancel and refund fail, as in an outage
+	failed  int  // calls that failed while down
 }
 
 func (f *fakeStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +45,12 @@ func (f *fakeStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	path := r.URL.Path
+	if f.down && (path == "/v1/refunds" || strings.Count(path, "/") == 4) {
+		f.failed++
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"error":{"message":"down"}}`))
+		return
+	}
 	switch {
 	case path == "/v1/payment_intents":
 		// The same idempotency key is the same intent.
@@ -87,6 +95,18 @@ func (f *fakeStripe) hold(id string) stripe.Intent {
 	defer f.mu.Unlock()
 	f.intents[id].Status = stripe.StatusRequiresCapture
 	return *f.intents[id]
+}
+
+func (f *fakeStripe) setDown(down bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.down = down
+}
+
+func (f *fakeStripe) failedCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.failed
 }
 
 func (f *fakeStripe) callList() []string {
@@ -354,6 +374,43 @@ func TestTakeawayUnavailable(t *testing.T) {
 	if e.get("/api/takeaway", &tv); tv.Available || tv.Reason != reasonNoPayments {
 		t.Errorf("no Stripe: %+v", tv)
 	}
+}
+
+// Stripe is down for longer than the relay retries a capture: the order is
+// not forgotten, and Sweep captures it once Stripe is back.
+func TestTakeawayCaptureRetriedAfterGivingUp(t *testing.T) {
+	te := newTakeawayEnv(t)
+	pos := te.connect(takeawayHello())
+	te.placeAndPay(pos)
+	te.stripe.setDown(true)
+	pos.answer(protocol.OrderState{ID: takeawayID, Takeaway: true, PaymentIntent: "pi_1", Status: protocol.StatusCollected, Code: "T1"})
+	// One attempt, one retry, then settleLoop gives up.
+	te.waitFor(func() bool {
+		te.relay.mu.Lock()
+		defer te.relay.mu.Unlock()
+		return te.stripe.failedCalls() >= 2 && !te.relay.orders[takeawayID].takeaway.settlingNow
+	})
+
+	// Long past every limit: an order whose money is done would be forgotten.
+	te.relay.now = func() time.Time { return time.Now().Add(30 * 24 * time.Hour) }
+	te.relay.Sweep()
+	te.relay.mu.Lock()
+	kept := te.relay.orders[takeawayID] != nil
+	te.relay.mu.Unlock()
+	if !kept {
+		t.Fatal("unsettled order was forgotten")
+	}
+
+	te.stripe.setDown(false)
+	te.waitFor(func() bool { te.relay.Sweep(); return len(te.stripe.callList()) == 1 })
+	te.waitForCalls("capture pi_1")
+	// Settled now, so forgotten like any other.
+	te.waitFor(func() bool {
+		te.relay.Sweep()
+		te.relay.mu.Lock()
+		defer te.relay.mu.Unlock()
+		return te.relay.orders[takeawayID] == nil
+	})
 }
 
 // Never paid: forgotten after a while, and its payment cancelled so a late

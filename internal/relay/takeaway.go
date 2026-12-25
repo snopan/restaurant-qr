@@ -433,8 +433,19 @@ func (r *Relay) settling(o *order) bool {
 	return o.takeaway != nil && o.takeaway.settlingNow
 }
 
+// unsettled reports whether o's money does not match its state yet: a charge
+// or release still to be done. The caller holds the lock.
+func (r *Relay) unsettled(o *order) bool {
+	t := o.takeaway
+	if t == nil || t.intent == "" || r.opts.Stripe == nil {
+		return false
+	}
+	want := wantSettled(o.state)
+	return want != "" && want != t.settled
+}
+
 // retryDelays are the pauses between attempts to charge or release, after
-// which the relay gives up and leaves it to the next hello.
+// which settleLoop gives up and leaves it to Sweep, which starts it again.
 var retryDelays = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute}
 
 func (r *Relay) settleLoop(o *order) {
@@ -462,7 +473,7 @@ func (r *Relay) settleLoop(o *order) {
 		if attempt >= len(retryDelays) {
 			t.settlingNow = false
 			r.mu.Unlock()
-			log.Printf("takeaway: %s payment %s: giving up on %s: %v", id, intent, want, err)
+			log.Printf("takeaway: UNSETTLED %s payment %s: giving up on %s for now, Sweep will retry: %v", id, intent, want, err)
 			return
 		}
 		r.mu.Unlock()
