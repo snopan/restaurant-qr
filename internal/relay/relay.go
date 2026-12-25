@@ -14,6 +14,7 @@ import (
 
 	"github.com/snopan/qr/internal/stripe"
 	"github.com/snopan/qr/internal/tables"
+	"github.com/snopan/qr/ntfy"
 	"github.com/snopan/qr/protocol"
 )
 
@@ -74,6 +75,8 @@ type Options struct {
 	// StripeWebhookSecret (whsec_…) signs Stripe's calls to the webhook.
 	StripePublishableKey string
 	StripeWebhookSecret  string
+	// Alerts go to staff's phones; nil sends none.
+	Alerts *ntfy.Notifier
 }
 
 // Reasons the relay gives on its own, alongside protocol.Reason*.
@@ -193,6 +196,9 @@ func (r *Relay) Sweep() {
 		case t != nil && !t.authorized:
 		case o.state.Status == "" && now.Sub(o.sentAt()) > l.SendTimeout.D():
 			r.reject(o, reasonUnreachable)
+			if t != nil {
+				r.alertUnreachable(o)
+			}
 		case o.state.Status == protocol.StatusPending && now.Sub(o.submitted) > l.MaxPending.D():
 			delete(r.orders, id)
 		case t != nil && !o.state.Final() && now.Sub(o.updated) > l.MaxPending.D():

@@ -8,3 +8,6 @@ relay.log
 
 # Stripe keys for takeaway (see README)
 stripe.env
+
+# ntfy topic for alerts (see README)
+ntfy.env

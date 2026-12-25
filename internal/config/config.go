@@ -21,7 +21,11 @@ type Config struct {
 	// StripeFile holds Stripe's keys for takeaway orders, one KEY=value a
 	// line with the names below, for when the environment cannot carry
 	// them (launchd). Optional: without keys takeaway is off.
-	StripeFile string       `json:"stripeFile,omitempty"`
+	StripeFile string `json:"stripeFile,omitempty"`
+	// AlertsFile holds where to send alerts, NTFY_URL=… and optionally
+	// NTFY_TOKEN=…, for when the environment cannot carry them. Optional:
+	// without a URL there are no alerts.
+	AlertsFile string       `json:"alertsFile,omitempty"`
 	Limits     relay.Limits `json:"limits"`
 }
 
@@ -141,7 +145,7 @@ func Load(path string) (Config, error) {
 		return cfg, fmt.Errorf("%s: %w", path, err)
 	}
 	dir := filepath.Dir(path)
-	for _, p := range []*string{&cfg.POS.SecretFile, &cfg.TableKeyFile, &cfg.StripeFile} {
+	for _, p := range []*string{&cfg.POS.SecretFile, &cfg.TableKeyFile, &cfg.StripeFile, &cfg.AlertsFile} {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(dir, *p)
 		}

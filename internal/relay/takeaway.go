@@ -358,6 +358,7 @@ func (r *Relay) paymentHeld(in stripe.Intent, heldAt time.Time) error {
 	}
 	if r.now().Sub(t.authorizedAt) > r.opts.Limits.SendTimeout.D() {
 		r.reject(o, reasonUnreachable)
+		r.alertUnreachable(o)
 		return nil
 	}
 	if !r.sendToPOS(o.submit) {
@@ -465,6 +466,7 @@ func (r *Relay) settleLoop(o *order) {
 		r.mu.Lock()
 		if err == nil {
 			t.settled = want
+			r.opts.Alerts.Clear(unsettledKey(id))
 			log.Printf("takeaway: %s payment %s %s", id, intent, want)
 			r.mu.Unlock()
 			attempt = 0
@@ -472,6 +474,7 @@ func (r *Relay) settleLoop(o *order) {
 		}
 		if attempt >= len(retryDelays) {
 			t.settlingNow = false
+			r.alertUnsettled(o, want, err)
 			r.mu.Unlock()
 			log.Printf("takeaway: UNSETTLED %s payment %s: giving up on %s for now, Sweep will retry: %v", id, intent, want, err)
 			return

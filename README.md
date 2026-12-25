@@ -173,6 +173,28 @@ In UptimeRobot add two **HTTP(s)** monitors:
    the POS PC is off. Pause it outside opening hours (a maintenance window),
    or it alerts every night.
 
+### Alerts
+
+For what someone must act on now, the relay (and the POS) push an alert to
+staff's phones through [ntfy](https://ntfy.sh), free and with no account:
+
+- a takeaway charge or refund that is still not done after retrying, and
+- a paid takeaway order given up on because the POS never answered.
+
+The same alert repeats at most every 30 minutes.
+
+1. Make up a topic name nobody will guess, as it is the only secret:
+   `echo first-taste-$(openssl rand -hex 6)`.
+2. On each phone, install the **ntfy** app and subscribe to that topic. To
+   hear alerts on silent, allow the app's urgent notifications through Do
+   Not Disturb.
+3. Give the relay `NTFY_URL=https://ntfy.sh/<topic>` (and `NTFY_TOKEN=tk_…`
+   for a protected topic), never in git: on Coolify as environment
+   variables; on the Mac in a file next to `relay.json`, named there as
+   `"alertsFile": "ntfy.env"` (`chmod 600` it, like `stripe.env`).
+
+The log says `alerts: on` at start. To test: `curl -d hi https://ntfy.sh/<topic>`.
+
 In the Stripe dashboard, **Developers → Webhooks → the endpoint**, make sure
 failure emails go to someone who reads them: Stripe emails when the webhook
 keeps failing.

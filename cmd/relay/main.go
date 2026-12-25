@@ -19,6 +19,7 @@ import (
 	"github.com/snopan/qr/internal/config"
 	"github.com/snopan/qr/internal/relay"
 	"github.com/snopan/qr/internal/stripe"
+	"github.com/snopan/qr/ntfy"
 )
 
 func main() {
@@ -65,10 +66,16 @@ func run(path string) error {
 		log.Printf("takeaway: off: set $%s, $%s and $%s, or name a file with them as stripeFile in the config, to take takeaway orders",
 			config.EnvStripeSecretKey, config.EnvStripePublishableKey, config.EnvStripeWebhookSecret)
 	}
+	alerts, err := startAlerts(cfg.AlertsFile)
+	if err != nil {
+		return err
+	}
+	opts.Alerts = alerts
 	r := relay.New(opts)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go alerts.Run(ctx)
 	go func() {
 		t := time.NewTicker(30 * time.Second)
 		defer t.Stop()
@@ -109,4 +116,23 @@ func run(path string) error {
 		return nil
 	}
 	return err
+}
+
+// startAlerts makes the notifier for alerts to staff's phones, or nil
+// when none are set up.
+func startAlerts(envFile string) (*ntfy.Notifier, error) {
+	cfg, ok, err := ntfy.Load(envFile)
+	if err != nil || !ok {
+		if err == nil {
+			log.Printf("alerts: off: set $%s, or name a file with it as alertsFile in the config", ntfy.EnvURL)
+		}
+		return nil, err
+	}
+	cfg.Source = "relay"
+	n, err := ntfy.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("alerts: on, through ntfy")
+	return n, nil
 }
