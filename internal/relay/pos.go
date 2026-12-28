@@ -268,6 +268,9 @@ func (r *Relay) learn(st protocol.OrderState) {
 			// A relay that restarted hears of the order from the POS:
 			// the payment it names is what to charge or release.
 			o.takeaway = &takeawayOrder{intent: st.PaymentIntent, authorized: true}
+			if r.missing[st.PaymentIntent] {
+				o.takeaway.settled = settledMissing
+			}
 		}
 		r.orders[st.ID] = o
 	}

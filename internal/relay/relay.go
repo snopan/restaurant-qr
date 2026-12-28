@@ -123,6 +123,9 @@ type Relay struct {
 	// name; asked are those asked for and not sent yet.
 	images map[string][]byte
 	asked  map[string]bool
+	// missing are payments Stripe said it does not have, so an order the
+	// POS keeps reporting with one is not chased again.
+	missing map[string]bool
 
 	tableLimit *limiter
 	ipLimit    *limiter
@@ -157,6 +160,7 @@ func New(opts Options) *Relay {
 		orders:     map[string]*order{},
 		images:     map[string][]byte{},
 		asked:      map[string]bool{},
+		missing:    map[string]bool{},
 		tableLimit: newLimiter(l.TableOrders, l.Window.D()),
 		ipLimit:    newLimiter(l.IPOrders, l.Window.D()),
 	}

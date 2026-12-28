@@ -42,8 +42,9 @@ type takeawayOrder struct {
 	// the POS. authorizedAt is when Stripe said so.
 	authorized   bool
 	authorizedAt time.Time
-	// settled is what was last done with the money: "" (nothing), "charged"
-	// or "released"; settlingNow is set while a call to Stripe is running.
+	// settled is what was last done with the money: "" (nothing), "charged",
+	// "released", or "missing" when Stripe has no such payment; settlingNow
+	// is set while a call to Stripe is running.
 	settled     string
 	settlingNow bool
 }
@@ -51,7 +52,16 @@ type takeawayOrder struct {
 const (
 	settledCharged  = "charged"
 	settledReleased = "released"
+	// settledMissing: Stripe has no such payment in this account, e.g. a
+	// test order, or one paid while the relay had other keys. Nothing can
+	// be charged or refunded, so nothing is tried.
+	settledMissing = "missing"
 )
+
+// done reports whether nothing is left to do with the money for want.
+func (t *takeawayOrder) done(want string) bool {
+	return want == "" || want == t.settled || t.settled == settledMissing
+}
 
 // Limits on what the customer types.
 const (
@@ -420,8 +430,7 @@ func (r *Relay) settle(o *order) {
 	if t == nil || t.intent == "" || t.settlingNow || r.opts.Stripe == nil {
 		return
 	}
-	want := wantSettled(o.state)
-	if want == "" || want == t.settled {
+	if t.done(wantSettled(o.state)) {
 		return
 	}
 	t.settlingNow = true
@@ -441,8 +450,7 @@ func (r *Relay) unsettled(o *order) bool {
 	if t == nil || t.intent == "" || r.opts.Stripe == nil {
 		return false
 	}
-	want := wantSettled(o.state)
-	return want != "" && want != t.settled
+	return !t.done(wantSettled(o.state))
 }
 
 // retryDelays are the pauses between attempts to charge or release, after
@@ -454,7 +462,7 @@ func (r *Relay) settleLoop(o *order) {
 		r.mu.Lock()
 		t := o.takeaway
 		want, id, intent := wantSettled(o.state), o.submit.ID, t.intent
-		if want == "" || want == t.settled {
+		if t.done(want) {
 			t.settlingNow = false
 			r.mu.Unlock()
 			return
@@ -471,6 +479,16 @@ func (r *Relay) settleLoop(o *order) {
 			r.mu.Unlock()
 			attempt = 0
 			continue
+		}
+		if stripe.IsMissing(err) {
+			// Asking again cannot help: say so once, and stop.
+			t.settled, t.settlingNow = settledMissing, false
+			r.missing[intent] = true
+			r.opts.Alerts.Clear(unsettledKey(id))
+			r.alertMissing(o, intent)
+			r.mu.Unlock()
+			log.Printf("takeaway: %s payment %s does not exist in Stripe: not %s, not retrying: %v", id, intent, want, err)
+			return
 		}
 		delays := retryDelays
 		if r.opts.SettleRetries != nil {

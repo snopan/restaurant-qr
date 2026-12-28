@@ -143,6 +143,33 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("stripe: %d %s %s: %s", e.Status, e.Type, e.Code, e.Message)
 }
 
+// IsMissing reports whether err is Stripe saying the object does not exist
+// in this account, e.g. a payment made with other keys or in test mode.
+// Asking again cannot help.
+func IsMissing(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status == http.StatusNotFound
+}
+
+// Reason is err as staff can read it: Stripe's own message when Stripe
+// refused the call.
+func Reason(err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.Message != "" {
+		return e.Message
+	}
+	return err.Error()
+}
+
+// DashboardURL is the payment's page in Stripe's dashboard, in test mode
+// when the client's key is a test key.
+func (c *Client) DashboardURL(intent string) string {
+	if strings.Contains(c.Key, "_test_") {
+		return "https://dashboard.stripe.com/test/payments/" + intent
+	}
+	return "https://dashboard.stripe.com/payments/" + intent
+}
+
 func (c *Client) post(ctx context.Context, path, key string, form url.Values, out any) error {
 	return c.do(ctx, http.MethodPost, path, key, form, out)
 }

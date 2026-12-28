@@ -58,6 +58,8 @@ type Message struct {
 	Priority Priority
 	// Tags are ntfy tags; ones naming an emoji show as it, e.g. "warning".
 	Tags []string
+	// Click is a URL opened when the alert is tapped; empty opens the app.
+	Click string
 }
 
 // Config is where alerts go.
@@ -209,10 +211,14 @@ func (n *Notifier) send(ctx context.Context, m Message) error {
 	if n.source != "" {
 		title = n.source + ": " + title
 	}
-	body, err := json.Marshal(map[string]any{
+	msg := map[string]any{
 		"topic": n.topic, "title": title, "message": m.Body,
 		"priority": int(m.Priority), "tags": m.Tags,
-	})
+	}
+	if m.Click != "" {
+		msg["click"] = m.Click
+	}
+	body, err := json.Marshal(msg)
 	if err != nil {
 		return err
 	}
