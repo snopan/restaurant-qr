@@ -95,6 +95,32 @@ type Menu struct {
 	Categories []Category `json:"categories"`
 	// Options are the option groups items may offer (see Item.Options).
 	Options []OptionGroup `json:"options,omitempty"`
+	// Sets are the set meals, ordered like dishes by their id (see SetMeal).
+	// A POS from before set meals sends none.
+	Sets []SetMeal `json:"sets,omitempty"`
+}
+
+// SetMeal is a combination sold at one price: the customer picks dishes for
+// each slot. Its line's options are the dishes picked (see Picked.Item).
+type SetMeal struct {
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	NameEn  string    `json:"nameEn,omitempty"`
+	Price   int       `json:"price"`
+	SoldOut bool      `json:"soldOut,omitempty"`
+	Slots   []SetSlot `json:"slots"`
+}
+
+// SetSlot is one pick in a set meal: between Min and Max of Items, the ids
+// of the dishes it allows, in menu order. The same dish may be picked more
+// than once. Min 0 makes it optional.
+type SetSlot struct {
+	ID     string   `json:"id"`
+	Name   string   `json:"name,omitempty"`
+	NameEn string   `json:"nameEn,omitempty"`
+	Min    int      `json:"min"`
+	Max    int      `json:"max"`
+	Items  []string `json:"items"`
 }
 
 // OptionGroup is a choice that comes with some dishes, e.g. 粉麵 (pick one of
@@ -118,18 +144,25 @@ type Choice struct {
 }
 
 // Picked names a choice made for a dish by its group's id and its name.
+// For a set meal it is a dish picked instead: Group is the slot's id, Item
+// the dish's id and Options the dish's own choices.
 type Picked struct {
-	Group string `json:"group"`
-	Name  string `json:"name"`
+	Group   string   `json:"group"`
+	Name    string   `json:"name"`
+	Item    string   `json:"item,omitempty"`
+	Options []Picked `json:"options,omitempty"`
 }
 
 // Chosen is a choice made for a dish, with the names and price it was
-// ordered at.
+// ordered at. For a set meal it is a dish picked, named as the dish, with
+// its own choices in Options and their prices added up in Price.
 type Chosen struct {
-	Group  string `json:"group"`
-	Name   string `json:"name"`
-	NameEn string `json:"nameEn,omitempty"`
-	Price  int    `json:"price"`
+	Group   string   `json:"group"`
+	Name    string   `json:"name"`
+	NameEn  string   `json:"nameEn,omitempty"`
+	Price   int      `json:"price"`
+	Item    string   `json:"item,omitempty"`
+	Options []Chosen `json:"options,omitempty"`
 }
 
 type Category struct {
@@ -217,6 +250,79 @@ func (m Menu) Find(id string) (Item, bool) {
 		}
 	}
 	return Item{}, false
+}
+
+// Set returns the set meal with the given id.
+func (m Menu) Set(id string) (SetMeal, bool) {
+	for _, s := range m.Sets {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return SetMeal{}, false
+}
+
+// Orderable returns the dish or set meal with the given id, a set meal as an
+// Item with its names and price.
+func (m Menu) Orderable(id string) (Item, bool) {
+	if it, ok := m.Find(id); ok {
+		return it, true
+	}
+	if s, ok := m.Set(id); ok {
+		return Item{ID: s.ID, Name: s.Name, NameEn: s.NameEn, Price: s.Price, SoldOut: s.SoldOut}, true
+	}
+	return Item{}, false
+}
+
+// ResolveOrderable checks what was picked for an item from Orderable: the
+// dishes for a set meal's slots (see ResolveSet), or a dish's choices.
+func (m Menu) ResolveOrderable(item Item, picked []Picked) ([]Chosen, error) {
+	if s, ok := m.Set(item.ID); ok {
+		return m.ResolveSet(s, picked)
+	}
+	return m.Resolve(item, picked)
+}
+
+// ResolveSet checks the dishes picked for a set meal: each names a slot and
+// a dish it allows, not sold out, with the dish's own choices, and each slot
+// gets between its Min and Max. They come back in slot order, each with the
+// price of its choices. It mirrors menu.Menu.ResolveSet in the POS.
+func (m Menu) ResolveSet(s SetMeal, picked []Picked) ([]Chosen, error) {
+	for _, p := range picked {
+		if !slices.ContainsFunc(s.Slots, func(sl SetSlot) bool { return sl.ID == p.Group }) {
+			return nil, fmt.Errorf("%s has no slot %s", s.ID, p.Group)
+		}
+	}
+	var out []Chosen
+	for _, slot := range s.Slots {
+		count := 0
+		for _, p := range picked {
+			if p.Group != slot.ID {
+				continue
+			}
+			count++
+			dish, ok := m.Find(p.Item)
+			switch {
+			case !ok || !slices.Contains(slot.Items, p.Item):
+				return nil, fmt.Errorf("%s: %s cannot be picked for %s", s.ID, p.Item, slot.ID)
+			case dish.SoldOut:
+				return nil, fmt.Errorf("%s: %s is sold out", s.ID, p.Item)
+			}
+			choices, err := m.Resolve(dish, p.Options)
+			if err != nil {
+				return nil, err
+			}
+			price := 0
+			for _, c := range choices {
+				price += c.Price
+			}
+			out = append(out, Chosen{Group: slot.ID, Item: dish.ID, Name: dish.Name, NameEn: dish.NameEn, Price: price, Options: choices})
+		}
+		if count < slot.Min || count > slot.Max {
+			return nil, fmt.Errorf("%s: pick %d to %d for %s", s.ID, slot.Min, slot.Max, slot.ID)
+		}
+	}
+	return out, nil
 }
 
 // Line is one dish, the choices made for it, and how many of it.

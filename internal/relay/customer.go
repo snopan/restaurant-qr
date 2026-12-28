@@ -214,7 +214,7 @@ func (r *Relay) price(menu protocol.Menu, in []protocol.Line) ([]protocol.OrderL
 	at := map[string]int{}
 	total := 0
 	for _, line := range in {
-		item, ok := menu.Find(line.ItemID)
+		item, ok := menu.Orderable(line.ItemID)
 		if !ok {
 			return nil, 0, http.StatusConflict, apiError{Code: "unknown-item", Item: line.ItemID, Message: "not on the menu: " + line.ItemID}
 		}
@@ -224,9 +224,9 @@ func (r *Relay) price(menu protocol.Menu, in []protocol.Line) ([]protocol.OrderL
 		if line.Qty <= 0 {
 			return nil, 0, http.StatusBadRequest, apiError{Code: "bad-request", Item: item.ID, Message: "quantity must be at least 1"}
 		}
-		// A cart saved before the dish's options changed gets this, so the
-		// page can ask again.
-		chosen, err := menu.Resolve(item, line.Options)
+		// A cart saved before the dish's options (or a set meal's dishes)
+		// changed gets this, so the page can ask again.
+		chosen, err := menu.ResolveOrderable(item, line.Options)
 		if err != nil {
 			return nil, 0, http.StatusConflict, apiError{Code: "bad-options", Item: item.ID, Message: err.Error()}
 		}
@@ -258,20 +258,25 @@ func (r *Relay) price(menu protocol.Menu, in []protocol.Line) ([]protocol.OrderL
 	return lines, total, 0, apiError{}
 }
 
+// picks names the choices again, a set meal's dishes picked with their own.
 func picks(chosen []protocol.Chosen) []protocol.Picked {
 	var out []protocol.Picked
 	for _, c := range chosen {
-		out = append(out, protocol.Picked{Group: c.Group, Name: c.Name})
+		out = append(out, protocol.Picked{Group: c.Group, Name: c.Name, Item: c.Item, Options: picks(c.Options)})
 	}
 	return out
 }
 
 // lineKey tells lines apart by dish and choices; Resolve gives the choices
-// in a fixed order.
+// in a fixed order. A set meal's dish picked adds its id and its own
+// choices, set apart by other separators.
 func lineKey(itemID string, chosen []protocol.Chosen) string {
 	k := itemID
 	for _, c := range chosen {
 		k += "\x1e" + c.Group + "\x1f" + c.Name
+		if c.Item != "" || len(c.Options) > 0 {
+			k += "\x1f" + c.Item + "\x1c" + lineKey("", c.Options) + "\x1d"
+		}
 	}
 	return k
 }

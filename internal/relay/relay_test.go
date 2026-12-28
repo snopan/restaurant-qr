@@ -466,3 +466,50 @@ func TestPriceWithOptions(t *testing.T) {
 		}
 	}
 }
+
+// A set meal is priced at the set's price plus its dishes' extras; repeats
+// with the same dishes add up, other dishes make another line.
+func TestPriceSetMeal(t *testing.T) {
+	m := protocol.Menu{
+		Categories: []protocol.Category{{Name: "麵", Items: []protocol.Item{
+			{ID: "soup", Name: "湯麵", Price: 15_80, Options: []string{"noodle"}},
+			{ID: "rice", Name: "飯", Price: 14_80},
+			{ID: "tea", Name: "奶茶", Price: 5_00, SoldOut: true},
+		}}},
+		Options: []protocol.OptionGroup{
+			{ID: "noodle", Name: "粉麵", Required: true, Choices: []protocol.Choice{{Name: "米線"}, {Name: "麵", Price: 1_00}}},
+		},
+		Sets: []protocol.SetMeal{{ID: "s-1", Name: "午市套餐", Price: 18_00, Slots: []protocol.SetSlot{
+			{ID: "main", Min: 1, Max: 2, Items: []string{"soup", "rice"}},
+			{ID: "drink", Min: 0, Max: 1, Items: []string{"tea"}},
+		}}},
+	}
+	r := &Relay{opts: Options{Limits: DefaultLimits()}, menu: m}
+	soup := func(noodle string) protocol.Picked {
+		return protocol.Picked{Group: "main", Item: "soup", Options: []protocol.Picked{{Group: "noodle", Name: noodle}}}
+	}
+	rice := protocol.Picked{Group: "main", Item: "rice"}
+	lines, total, status, _ := r.price(m, []protocol.Line{
+		{ItemID: "s-1", Options: []protocol.Picked{soup("麵")}, Qty: 1},
+		{ItemID: "s-1", Options: []protocol.Picked{soup("米線"), rice}, Qty: 1},
+		{ItemID: "s-1", Options: []protocol.Picked{soup("麵")}, Qty: 1},
+	})
+	if status != 0 || total != 2*19_00+18_00 || len(lines) != 2 || lines[0].Qty != 2 || lines[0].Price != 19_00 {
+		t.Fatalf("price = %+v, %d, %d", lines, total, status)
+	}
+	if got := picks(lines[0].Options); got[0].Item != "soup" || got[0].Options[0].Name != "麵" {
+		t.Fatalf("picks = %+v", got)
+	}
+	for name, picked := range map[string][]protocol.Picked{
+		"nothing":      nil,
+		"three mains":  {rice, rice, rice},
+		"not allowed":  {{Group: "main", Item: "tea"}},
+		"sold out":     {rice, {Group: "drink", Item: "tea"}},
+		"noodle unset": {{Group: "main", Item: "soup"}},
+	} {
+		_, _, status, ae := r.price(m, []protocol.Line{{ItemID: "s-1", Options: picked, Qty: 1}})
+		if status != 409 || ae.Code != "bad-options" {
+			t.Errorf("%s: %d %+v, want 409 bad-options", name, status, ae)
+		}
+	}
+}
