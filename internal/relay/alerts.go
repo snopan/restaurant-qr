@@ -36,21 +36,28 @@ func describe(o *order) string {
 	return strings.Join(parts, " · ")
 }
 
-// alertUnsettled says a charge or refund keeps failing; the caller holds
-// the lock. Sweep keeps retrying, and the alert repeats at most every
-// ntfy.RepeatAfter until it is done. Tapping it opens the payment in
-// Stripe's dashboard.
+// alertUnsettled says a charge or refund keeps failing, and what staff do
+// about it; the caller holds the lock. Sweep keeps retrying, and the alert
+// repeats at most every ntfy.RepeatAfter until it is done, which includes
+// staff doing it themselves in Stripe's dashboard. Tapping it opens the
+// payment there.
 func (r *Relay) alertUnsettled(o *order, want string, err error) {
 	t := o.takeaway
-	what := "charge the card"
+	title := "外卖未能扣款 Takeaway card not charged"
+	what := "The POS took this order but the customer's card has not been charged yet."
+	fix := "To fix: tap to open the payment in Stripe. If it says Uncaptured, press Capture. " +
+		"If Stripe will not capture it, ask the customer to pay when they collect."
 	if want == settledReleased {
-		what = "release or refund the payment"
+		title = "外卖未能退款 Takeaway refund not done"
+		what = "This order was cancelled but the customer's money is still held or charged."
+		fix = "To fix: tap to open the payment in Stripe. If it says Uncaptured, press Cancel; if Succeeded, press Refund. " +
+			"If Stripe will not, call the customer."
 	}
 	r.opts.Alerts.Notify(ntfy.Message{
 		Key:   unsettledKey(o.submit.ID),
-		Title: "外卖付款未完成 Takeaway payment not settled",
-		Body: fmt.Sprintf("%s\nCould not %s: %s\nThe relay keeps retrying. Tap to open payment %s in Stripe.",
-			describe(o), what, stripe.Reason(err), t.intent),
+		Title: title,
+		Body: fmt.Sprintf("%s\n%s Stripe said: %s\n%s\nThis alert stops once it is done. Many at once means the relay cannot reach Stripe: check its log.",
+			describe(o), what, stripe.Reason(err), fix),
 		Priority: ntfy.Urgent,
 		Tags:     []string{"rotating_light", "moneybag"},
 		Click:    r.opts.Stripe.DashboardURL(t.intent),
@@ -63,8 +70,9 @@ func (r *Relay) alertMissing(o *order, intent string) {
 	r.opts.Alerts.Notify(ntfy.Message{
 		Key:   "missing-" + intent,
 		Title: "外卖付款在Stripe找不到 Takeaway payment not in Stripe",
-		Body: fmt.Sprintf("%s\nStripe has no payment %s in this account, so it cannot be charged or refunded and the relay has stopped trying. "+
-			"Usually this is a test order, or one paid while the relay had other Stripe keys. If a real customer paid, look for their payment in the Stripe dashboard.",
+		Body: fmt.Sprintf("%s\nStripe has no payment %s in this account, so the relay cannot charge or refund it and has stopped trying.\n"+
+			"To fix: if this was a test order, nothing to do. If a real customer paid, find their payment in the Stripe dashboard "+
+			"(search the amount) and capture it if they got the food, or cancel or refund it if not.",
 			describe(o), intent),
 		Priority: ntfy.Default,
 		Tags:     []string{"warning", "moneybag"},
@@ -77,9 +85,11 @@ func (r *Relay) alertMissing(o *order, intent string) {
 func (r *Relay) alertUnreachable(o *order) {
 	t := o.takeaway
 	r.opts.Alerts.Notify(ntfy.Message{
-		Key:      "unreachable-" + o.submit.ID,
-		Title:    "外卖单没送到收银 Takeaway order did not reach the POS",
-		Body:     fmt.Sprintf("%s, %s paid but the POS did not answer, so the payment was released and the order not made. They may call or come in.", t.name, t.phone),
+		Key:   "unreachable-" + o.submit.ID,
+		Title: "外卖单没送到收银 Takeaway order did not reach the POS",
+		Body: fmt.Sprintf("%s, %s paid but the POS did not answer, so the payment was released and the order not made.\n"+
+			"To fix: call them to say it did not go through, and take the order by phone if they still want it. "+
+			"Check the POS is on and online, or more QR orders will fail the same way.", t.name, t.phone),
 		Priority: ntfy.High,
 		Tags:     []string{"warning"},
 	})

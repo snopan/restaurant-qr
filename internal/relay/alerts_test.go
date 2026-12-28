@@ -57,10 +57,10 @@ func TestUnsettledPaymentAlerts(t *testing.T) {
 	})
 	mu.Lock()
 	defer mu.Unlock()
-	if len(titles) != 1 || !strings.Contains(titles[0], "not settled") {
+	if len(titles) != 1 || !strings.Contains(titles[0], "not charged") {
 		t.Fatalf("alerts %q", titles)
 	}
-	if !strings.Contains(bodies[0], "Order T1 · Ada Lovelace · 0412 345 678") || !strings.Contains(bodies[0], "Could not charge the card") {
+	if !strings.Contains(bodies[0], "Order T1 · Ada Lovelace · 0412 345 678") || !strings.Contains(bodies[0], "not been charged") || !strings.Contains(bodies[0], "press Capture") {
 		t.Errorf("body %q", bodies[0])
 	}
 	if clicks[0] != "https://dashboard.stripe.com/test/payments/pi_1" {
